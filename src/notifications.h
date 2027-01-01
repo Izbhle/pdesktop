@@ -30,7 +30,7 @@ private:
         std::unique_ptr<QWebEngineNotification> notice;
         qint64 expiry;
     };
-    void remove(const QString &id,bool notifyWeb);
+    void remove(QString id,bool notifyWeb);
     void expire();
     Origin origin_;
     std::function<bool(Service)> active_;

@@ -82,7 +82,7 @@ void NotificationPresenter::present(std::unique_ptr<QWebEngineNotification> noti
     object->show();
     accepted_(*service);
 }
-void NotificationPresenter::remove(const QString &id,bool notifyWeb) {
+void NotificationPresenter::remove(QString id,bool notifyWeb) {
     auto it=entries_.find(id);
     if(it==entries_.end())return;
     auto notice=std::move(it->second.notice);
