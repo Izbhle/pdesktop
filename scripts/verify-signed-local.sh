@@ -4,6 +4,8 @@
 set -euo pipefail
 umask 077
 export LC_ALL=C
+# Keep the exact checkout immutable even when importing release validators.
+export PYTHONDONTWRITEBYTECODE=1
 test "$(id -u)" != 0
 test -z "${QTWEBENGINE_DISABLE_SANDBOX:-}${QTWEBENGINE_CHROMIUM_FLAGS:-}${QTWEBENGINE_REMOTE_DEBUGGING:-}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -343,5 +345,9 @@ printf 'Final published-tree simulation: '; python3 scripts/signed-local-evidenc
 tar -czf "$tmp/site.tar.gz" -C "$web" .
 printf 'Compressed archive bytes: '; stat -c %s "$tmp/site.tar.gz"
 grep -E 'GET /(repo/(summary|summary.sig|objects/|deltas/)|proof.flatpak)' "$tmp/http.log" | tail -n 30
-test -z "$(git status --porcelain --untracked-files=all)"
+if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
+  git status --porcelain --untracked-files=all
+  echo 'Signed-local proof modified exact source checkout.' >&2
+  exit 1
+fi
 echo 'Signed local proof passed: exact payload, update, independent key/signature/corruption failures and installed full regression.'
