@@ -20,3 +20,19 @@ jobs:
         run: |
           for f in release/test-store-*.sh; do bash -n "$f"; done
           python3 -m unittest discover -s release -p 'test_gate.py' -v
+  verify-initial-absence:
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 22 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093 && github.event.pull_request.base.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify initial Pages absence without signing or publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 release/test_store_absence.py

@@ -13,7 +13,7 @@ mirroring. The genuine Mail, Calendar and Lumo baseline remains unchanged.
 The staged workflow contains **literal false gates on every job**, only a future owner-created, exact pinned merged activation PR Conversation trigger; no tag/push/PR executable-context release trigger and no
 actual tag creation, credential, upload, or Pages setting change. The
 read-only source validation workflow executes deterministic rejection tests on
-PR/main. Final trust configuration requires the actual owner public-only
+PR/main and a bounded exact activation PR/main initial-absence check with only contents:read and deployments:read. It confirms exact first-party HTTPS 404 paths and empty deployment inventory; no secret or mutation. Final trust configuration requires the actual owner public-only
 certificate and full primary/signing-subkey fingerprints, independent
 validation and an assessed staged profile. No fake or reusable proof key. Owner-supplied public cert is pinned by exact SHA-256 b63670fa33773399f412c4cf67ba959e8db268528d4757a36b43844cf8d6e5bf and independently confirmed full RSA3072 primary 61F60A6E95915ED10A9650EF2B2125B4B8495028 (certification-only, 2-year validity from creation) and signing subkey F0E8E343C278D1BD69DED7A8B18A082D09238292 (signing-only, 1-year validity from creation). Actual public-only packet shape, self/binding signatures and current expiry are checked. The trust configuration remains disabled.
 

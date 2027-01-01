@@ -68,7 +68,9 @@ def validate_repo(root, signed):
     need(cfg.read(root/"config") and set(cfg.sections())=={"core"},"unexpected repository configuration sections")
     core=cfg["core"]
     need(core.get("mode")=="archive-z2" and core.get("repo_version")=="1","unexpected OSTree repository format")
-    need(set(core) <= {"mode","repo_version","min-free-space-percent","min-free-space-size"},"unexpected repository configuration key")
+    allowed={"mode","repo_version","min-free-space-percent","min-free-space-size","indexed-deltas"}
+    need(set(core) <= allowed,"unexpected repository configuration keys: "+",".join(sorted(set(core)-allowed)))
+    if "indexed-deltas" in core: need(core.getboolean("indexed-deltas"),"unexpected indexed-deltas configuration")
     commit=(root/"refs/heads"/APP_REF).read_text().strip()
     need(re.fullmatch(r"[0-9a-f]{64}",commit),"invalid app ref")
     object_base="objects/"+commit[:2]+"/"+commit[2:]
