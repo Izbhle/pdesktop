@@ -49,9 +49,9 @@ Prior-receipt: none
 ```
 
 A future dispatch uses only its comment ID. Admission verifies owner/repository
-numeric identity and parent/author, grammar, unedited chronology, immutable tag
+numeric identity and parent/author, grammar, unedited chronology, immutable annotated tag
 resolution, exact reviewed merge and tree, independent review anchor, four
-successful exact main CI runs predating request, source on main and app version.
+successful exact main CI runs predating request, source on main and app version. A fresh exact first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
 The coordinator verifies independent Reviewer evidence and actual applicable
 authority; a GitHub COMMENT alone does not establish a separate human reviewer.
 Request, tag, source and signed prior receipt are revalidated before publish,
@@ -77,7 +77,7 @@ rejection. A missing/nonverified prior state is not accepted except verified
    and signed release receipt. Delete temp keyring/agent.
 3. Secret-free test: exact signed archive, pinned receipt signature, complete
    regular-file digests, descriptors, verified local HTTP install with
-   independent expected public key, app commit/runtime/payload, actual installed
+   independent expected public key, app commit/runtime/payload, actual independent wrong-signer/tampered metadata refusal, installed
    permissions, renderer and every existing fixture and three-service smoke.
    Transfer only the unchanged accepted tree to the later Pages job.
 4. Read-only revalidation then separately authorized Pages deploy job with
@@ -94,7 +94,7 @@ contents:read, no private secret. The first-store size bound is 100 MB,
 conservative relative to GitHub Pages documented 1 GB published site,
 100 GB soft monthly bandwidth, and 10 minute deployment timeout.
 Static layout `.nojekyll`, `pdesktop-test.flatpakrepo`,
-`pdesktop-test.flatpakref`, `repo/`, payload/receipt/signature. The
+`pdesktop-test.flatpakref`, `pdesktop-test-public.asc`, `repo/`, payload/receipt/signature. Served OpenPGP certificate over HTTPS is separately compared to the owner-pinned fingerprint and exact public cert; it is not the HTTPS transport TLS certificate. A test-only Closer terminal route must never be treated as a production baseline. Tag-only connector feasibility and activation are separately assessed. The
 actual local proof #16 measured sub-megabyte repository and real delta fetch;
 its ephemeral keys never become real trust. Real updated-version retention
 must include exact previous signed objects, bounded history/prune/delta

@@ -31,6 +31,7 @@ WORKFLOWS = {
     "signed": "Signed local Flatpak proof",
     "validation": "Test-store source validation",
 }
+WORKFLOW_PATHS={"ordinary":".github/workflows/verify.yml", "security":".github/workflows/security.yml", "signed":".github/workflows/signed-local.yml", "validation":".github/workflows/test-store-validation.yml"}
 def positive(value):
     return type(value) is int and 0 < value <= 9007199254740991
 
@@ -106,7 +107,7 @@ def source(admitted, tag_sha, pr, review, main_relation, runs, app_version, head
     need(main_relation in ("identical","ahead"), "source not in current main")
     for name in WORKFLOWS:
         run = runs.get(name,{})
-        need(run.get("id") == admitted[name] and run.get("name") == WORKFLOWS[name], "required run mismatch")
+        need(run.get("id") == admitted[name] and run.get("name") == WORKFLOWS[name] and run.get("path")==WORKFLOW_PATHS[name] and run.get("run_attempt")==1, "required run mismatch")
         need(run.get("head_sha") == admitted["source"] and run.get("head_branch") == "main" and run.get("event") == "push", "required run not exact main")
         need(run.get("status") == "completed" and run.get("conclusion") == "success", "required run failed or missing")
         need(run.get("repository",{}).get("id") == 1520474093 and run.get("head_repository",{}).get("id") == 1520474093, "run repository mismatch")

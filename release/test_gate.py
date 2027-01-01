@@ -26,7 +26,7 @@ class GateTests(unittest.TestCase):
         self.admitted=request(self.trust,self.repo,self.issue,self.comment,1000)
         self.pr={"number":19,"merged":True,"merge_commit_sha":"a"*40,"head":{"sha":"b"*40,"repo":{"id":1520474093}},"base":{"ref":"main","repo":{"id":1520474093}},"merged_at":EARLIER}
         self.review={"id":123,"commit_id":"b"*40,"state":"COMMENTED","user":self.actor,"body":"FINAL APPROVE exact head","submitted_at":EARLIER}
-        self.runs={key:{"id":self.admitted[key],"name":name,"head_sha":"a"*40,"head_branch":"main","event":"push","status":"completed","conclusion":"success","repository":{"id":1520474093},"head_repository":{"id":1520474093},"updated_at":EARLIER} for key,name in WORKFLOWS.items()}
+        self.runs={key:{"id":self.admitted[key],"name":name,"path":WORKFLOW_PATHS[key],"run_attempt":1,"head_sha":"a"*40,"head_branch":"main","event":"push","status":"completed","conclusion":"success","repository":{"id":1520474093},"head_repository":{"id":1520474093},"updated_at":EARLIER} for key,name in WORKFLOWS.items()}
     def assert_source(self):
         source(self.admitted,"a"*40,self.pr,self.review,"identical",self.runs,"0.1.0","c"*40,"c"*40)
     def test_inert_exact_default(self):
@@ -54,7 +54,7 @@ class GateTests(unittest.TestCase):
         for rev in ({**self.review,"body":"REQUEST CHANGES"},{"id":123,"commit_id":"e"*40,"state":"APPROVED","user":self.actor,"body":"APPROVE"}):
             with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,rev,"identical",self.runs,"0.1.0","c"*40,"c"*40)
         for key in WORKFLOWS:
-            for patch in ({"conclusion":"failure"},{"head_sha":"e"*40},{"event":"pull_request"},{"updated_at":"2027-01-02T00:00:00Z"}):
+            for patch in ({"conclusion":"failure"},{"run_attempt":2},{"path":"wrong.yml"},{"head_sha":"e"*40},{"event":"pull_request"},{"updated_at":"2027-01-02T00:00:00Z"}):
                 runs=copy.deepcopy(self.runs);runs[key].update(patch)
                 with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,self.review,"identical",runs,"0.1.0","c"*40,"c"*40)
     def test_stale_replay_and_prior(self):

@@ -12,7 +12,7 @@ require_enabled(json.load(open("release/test-store-trust.json")))
 PY
 test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
 tmp="$(mktemp -d)"
-trap 'if [[ -n "${server_pid:-}" ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
+trap 'if [[ -n "${server_pid:-}" ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi; if [[ -d "$tmp/wrong-key" ]]; then GNUPGHOME="$tmp/wrong-key" gpgconf --kill all || true; fi; rm -rf "$tmp"' EXIT
 site="$ACCEPTED_SITE"
 python3 release/test_store_artifact.py extract "$SIGNED_ARCHIVE" "$site" "$SIGNED_DIGEST" >/dev/null
 python3 - "$site" "$ADMISSION_RECEIPT" <<'PY'
@@ -27,6 +27,7 @@ verify_signature(trust,Path(trust["public_certificate"]),site/"release-receipt.j
 assert all(receipt[key]==value for key,value in admitted.items())
 assert receipt["files"]==inventory(site,("release-receipt.json","release-receipt.json.sig"))
 assert receipt["payload_digest"]==digest(site/"payload.json")
+assert (site/"pdesktop-test-public.asc").read_bytes()==Path(trust["public_certificate"]).read_bytes()
 public=subprocess.run(["gpg","--batch","--dearmor"],input=Path(trust["public_certificate"]).read_bytes(),stdout=subprocess.PIPE,check=True).stdout
 for kind,section in (("repo","Flatpak Repo"),("ref","Flatpak Ref")):
     c=configparser.ConfigParser(interpolation=None); assert c.read(site/("pdesktop-test.flatpak"+kind))
@@ -76,6 +77,34 @@ mkdir -m 700 "$tmp/public-verify"
 actual="$(gpg --homedir "$tmp/public-verify" --batch --with-colons --show-keys "$XDG_DATA_HOME/flatpak/repo/pdesktop-test.trustedkeys.gpg" | awk -F: '$1=="pub"{p=1} $1=="fpr"&&p{print $10;p=0}')"
 test "$actual" = "$primary"
 dbus-run-session -- bash scripts/verify-installed.sh
+# Real accepted candidate negative trust cases in fresh independent clients.
+# No candidate byte is modified in the accepted site.
+mkdir -m 700 "$tmp/wrong-key"
+gpg --homedir "$tmp/wrong-key" --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'Unrelated local refusal fixture' rsa2048 sign 1d
+gpg --homedir "$tmp/wrong-key" --batch --export >"$tmp/wrong.gpg"
+gpg --batch --dearmor <release/pdesktop-test-public.asc >"$tmp/pinned.gpg"
+cp -a "$site/repo" "$tmp/serve/wrong"
+cp -a "$site/repo" "$tmp/serve/tampered"
+idx="$(sha256sum "$site/repo/summary.idx"|cut -d' ' -f1)"
+test -s "$site/repo/summaries/$idx.idx.sig"
+printf 'tampered' >>"$tmp/serve/tampered/summary"
+printf 'tampered' >>"$tmp/serve/tampered/summary.idx"
+badidx="$(sha256sum "$tmp/serve/tampered/summary.idx"|cut -d' ' -f1)"
+test "$badidx" != "$idx"
+cp "$site/repo/summaries/$idx.idx.sig" "$tmp/serve/tampered/summaries/$badidx.idx.sig"
+for case in wrong tampered; do
+  export HOME="$tmp/$case/home" XDG_DATA_HOME="$tmp/$case/data" XDG_CACHE_HOME="$tmp/$case/cache" XDG_CONFIG_HOME="$tmp/$case/config"
+  mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME"
+  key="$tmp/pinned.gpg"; [[ "$case" != wrong ]] || key="$tmp/wrong.gpg"
+  if flatpak --verbose remote-add --user --gpg-import="$key" "negative-$case" "$base/$case" >"$tmp/refusal.log" 2>&1; then
+    if flatpak --verbose install --user --noninteractive -y --no-deps "negative-$case" "$ref" >>"$tmp/refusal.log" 2>&1; then echo 'Unexpected signature/tamper acceptance'; exit 1; fi
+  fi
+  cat "$tmp/refusal.log"
+  grep -Ei 'bad signature|public key not found|can.t check signature|signature verification failed|invalid signature|not normal form|invalid summary' "$tmp/refusal.log"
+  grep -E "GET /$case/(summary|summaries/)" "$tmp/http.log"
+  if flatpak info --user "$ref" >/dev/null 2>&1; then exit 1; fi
+  echo "Actual wrong signer/tampered summary refusal: $case"
+done
 # Non-mutating verification of the exact accepted tree after installed tests.
 python3 - "$site" <<'PY'
 import json,sys

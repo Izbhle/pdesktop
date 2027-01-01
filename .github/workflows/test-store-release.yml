@@ -2,6 +2,7 @@
 # INERT SOURCE PREPARATION. Do not remove any literal-false gates without
 # independently assessed activation and scoped owner authorization.
 name: Disabled PDesktop test-store release
+run-name: PDesktop test request ${{ inputs.request_comment_id }}
 on:
   workflow_dispatch:
     inputs:

@@ -21,6 +21,8 @@ with tempfile.TemporaryDirectory() as tmp:
     p=Path(tmp)/"receipt"; p.write_bytes(data)
     s=Path(tmp)/"signature"; s.write_bytes(sig)
     verify_signature(trust,Path(trust["public_certificate"]),s,p)
+public=fetch(base+"pdesktop-test-public.asc")
+need(public==Path(trust["public_certificate"]).read_bytes(),"served OpenPGP certificate mismatch")
 receipt=json.loads(data)
 need(receipt["environment"]=="test" and receipt["source"]==os.environ["EXPECTED_SOURCE"],"live revision mismatch")
 for name, entry in receipt["files"].items():

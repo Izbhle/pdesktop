@@ -67,14 +67,18 @@ app=io.github.izbhle.pdesktop.Dev
 ref="app/$app/x86_64/test"
 commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$tmp/input/build.json")"
 test "$(ostree --repo="$tmp/input/repo" rev-parse "$ref")" = "$commit"
+while read -r r; do case "$r" in "$ref"|appstream/x86_64|appstream2/x86_64) ;; *) echo "Unexpected unsigned artifact ref"; exit 1 ;; esac; done < <(ostree --repo="$tmp/input/repo" refs)
 # Detached signature does not change the immutable app commit.
 flatpak build-sign --gpg-sign="$primary" --gpg-homedir="$GNUPGHOME" "$tmp/input/repo" "$app" test
 flatpak build-update-repo --generate-static-deltas --static-delta-jobs=2 --gpg-sign="$primary" --gpg-homedir="$GNUPGHOME" "$tmp/input/repo"
 test "$(ostree --repo="$tmp/input/repo" rev-parse "$ref")" = "$commit"
 test -s "$tmp/input/repo/summary.sig" && test -s "$tmp/input/repo/summary.idx"
+idx="$(sha256sum "$tmp/input/repo/summary.idx"|cut -d' ' -f1)"
+test -s "$tmp/input/repo/summaries/$idx.idx.sig"
 mkdir "$tmp/site"
 cp -a --no-preserve=links "$tmp/input/repo" "$tmp/site/repo"
 cp "$tmp/input/payload.json" "$tmp/site/payload.json"
+cp "$cert" "$tmp/site/pdesktop-test-public.asc"
 touch "$tmp/site/.nojekyll"
 url=https://izbhle.github.io/pdesktop/repo/
 key="$(base64 -w0 "$tmp/public.gpg")"

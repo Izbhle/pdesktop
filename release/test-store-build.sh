@@ -14,6 +14,9 @@ test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
 test -z "$(git status --porcelain --untracked-files=all)"
 test "$(id -u)" != 0
 app=io.github.izbhle.pdesktop.Dev
+flatpak --version
+flatpak-builder --version
+ostree --version
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export XDG_DATA_HOME="$tmp/data"
@@ -51,6 +54,7 @@ mkdir "$tmp/transfer"
 flatpak build-export --subject="PDesktop test source $EXPECTED_SOURCE" --exclude='/lib/debug/*' "$tmp/transfer/repo" "$tmp/build" test
 flatpak build-update-repo "$tmp/transfer/repo"
 commit="$(ostree --repo="$tmp/transfer/repo" rev-parse "app/$app/x86_64/test")"
+while read -r r; do case "$r" in "app/$app/x86_64/test"|appstream/x86_64|appstream2/x86_64) ;; *) echo "Unexpected exported ref"; exit 1 ;; esac; done < <(ostree --repo="$tmp/transfer/repo" refs)
 ostree --repo="$tmp/transfer/repo" checkout --user-mode "$commit" "$tmp/payload"
 python3 scripts/signed-local-evidence.py payload "$tmp/payload" >"$tmp/transfer/payload.json"
 # Normalize publisher transfer to regular independent files, not hardlinks.

@@ -41,20 +41,36 @@ def main():
     repo=get("")
     identity(trust,repo)
     main=get("/branches/main")["commit"]["sha"]
-    need(main==os.environ.get("GITHUB_SHA"),"control source moved")
+    need(main==os.environ.get("GITHUB_SHA") and main==os.environ.get("GITHUB_WORKFLOW_SHA"),"control source moved")
+    need(os.environ.get("GITHUB_ACTOR_ID")=="5260595" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1","only owner first attempt")
+    need(os.environ.get("GITHUB_WORKFLOW_REF")=="Izbhle/pdesktop/.github/workflows/test-store-release.yml@refs/heads/main","wrong workflow identity")
     raw=os.environ["REQUEST_COMMENT_ID"]
     need(re.fullmatch(NUM,raw),"invalid request ID")
     ident=int(raw)
+    run_id=int(os.environ["GITHUB_RUN_ID"])
+    current=get(f"/actions/runs/{run_id}")
+    title=f"PDesktop test request {ident}"
+    need(current.get("id")==run_id and current.get("path")==".github/workflows/test-store-release.yml" and current.get("event")=="workflow_dispatch" and current.get("head_sha")==main and current.get("head_branch")=="main" and current.get("run_attempt")==1 and current.get("actor",{}).get("id")==5260595 and current.get("display_title")==title,"wrong release run")
+    seen=False
+    for page in range(1,11):
+        history=get(f"/actions/workflows/test-store-release.yml/runs?event=workflow_dispatch&per_page=100&page={page}")
+        need(history.get("total_count",1001)<=1000,"release history exceeds bounded reconciliation")
+        for run in history["workflow_runs"]:
+            if run.get("id")==run_id: seen=True
+            elif run.get("display_title")==title: raise Denied("duplicate release request run")
+        if len(history["workflow_runs"])<100: break
+    need(seen,"current release run absent from history")
     issue=get(f"/issues/{trust['release_issue_number']}")
     comment=get(f"/issues/comments/{ident}")
     admitted=request(trust,repo,issue,comment,ident)  # never print unfiltered issue/comment
     tag=get("/git/ref/tags/"+admitted["tag"])
     need(tag.get("ref")=="refs/tags/"+admitted["tag"],"tag ref mismatch")
     obj=tag["object"]
-    if obj["type"]=="tag":
-        annotated=get("/git/tags/"+obj["sha"])
-        need(annotated.get("tag")==admitted["tag"],"tag object mismatch")
-        obj=annotated["object"]
+    need(obj["type"]=="tag","regular annotated tag required")
+    tag_object=obj["sha"]
+    annotated=get("/git/tags/"+tag_object)
+    need(annotated.get("tag")==admitted["tag"],"tag object mismatch")
+    obj=annotated["object"]
     need(obj["type"]=="commit","tag is not commit")
     tag_sha=obj["sha"]
     pr=get(f"/pulls/{admitted['pr']}")
@@ -85,6 +101,9 @@ def main():
     # require the separately assessed source path. Never overwrite an existing store.
     need(live["state"]=="absent","existing store requires assessed update path")
     admitted["control_sha"]=main
+    admitted["tag_object"]=tag_object
+    admitted["workflow_run_id"]=run_id
+    admitted["workflow_attempt"]=1
     admitted["app_ref"]=trust["app_ref"]
     admitted["expected_url"]=url
     admitted["primary_fingerprint"]=trust["primary_fingerprint"]
