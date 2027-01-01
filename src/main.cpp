@@ -862,7 +862,7 @@ private:
     const QString granted=QStringLiteral("document.body.dataset.perm==='granted'");
     const QString denied=QStringLiteral("document.body.dataset.perm==='denied'");
     QString send(const QString &slot,const QString &tag) {
-        return QStringLiteral(R"JS((()=>{window.%1=new Notification('PRIVATE_MARKER_NOT_FOR_NATIVE',{body:'PRIVATE_MARKER_NOT_FOR_NATIVE_BODY',tag:'%2'});window.%1.onshow=()=>document.body.dataset.show='yes';window.%1.onclick=()=>document.body.dataset.clicked='yes';window.%1.onclose=()=>document.body.dataset.closed='yes';return true})())JS").arg(slot,tag);
+        return QStringLiteral(R"JS((()=>{window.%1=new Notification('PRIVATE_MARKER_NOT_FOR_NATIVE',{body:'PRIVATE_MARKER_NOT_FOR_NATIVE_BODY',tag:'%2'});window.%1.onshow=()=>document.body.dataset.%1Shown='yes';window.%1.onclick=()=>document.body.dataset.%1Clicked='yes';window.%1.onclose=()=>document.body.dataset.%1Closed='yes';return true})())JS").arg(slot,tag);
     }
     void tick(){
         if(busy_)return;
@@ -903,10 +903,14 @@ private:
         case 8:execute(mail,send(QStringLiteral("noticeA"),QStringLiteral("replace-tag")));break;
         case 9:
             if(manager_.noticeCount(mail)!=1||!manager_.mailDot())return;
-            execute(mail,send(QStringLiteral("noticeB"),QStringLiteral("replace-tag")));break;
+            probe(mail,QStringLiteral("document.body.dataset.noticeAShown==='yes'"),[this,mail]{
+                execute(mail,send(QStringLiteral("noticeB"),QStringLiteral("replace-tag")));
+            });break;
         case 10:
             if(manager_.noticeCount(mail)!=1||!manager_.mailDot())return;
-            execute(calendar,send(QStringLiteral("noticeC"),QStringLiteral("replace-tag")));break;
+            probe(mail,QStringLiteral("document.body.dataset.noticeBShown==='yes'"),[this,calendar]{
+                execute(calendar,send(QStringLiteral("noticeC"),QStringLiteral("replace-tag")));
+            });break;
         case 11:
             if(manager_.noticeCount(mail)!=1||manager_.noticeCount(calendar)!=1||!manager_.mailDot())return;
             if(!control(QStringLiteral("FixtureCheckReplacement")))return;
@@ -919,7 +923,7 @@ private:
             advance();break;
         case 13:
             if(!visible(mail)||visible(calendar)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
-            probe(mail,QStringLiteral("document.body.dataset.clicked==='yes'"),[this,mail]{
+            probe(mail,QStringLiteral("document.body.dataset.noticeBClicked==='yes'"),[this,mail]{
                 if(manager_.page(mail)!=mailPage_||mailPage_->renderProcessPid()!=mailPid_||mailPage_->history()->count()!=mailHistory_){fail();return;}
                 advance();
             });break;

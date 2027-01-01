@@ -45,7 +45,11 @@ void NotificationPresenter::present(std::unique_ptr<QWebEngineNotification> noti
     // Chromium supplies same-origin/tag matching; never export the tag.
     for(auto it=entries_.begin();it!=entries_.end();){
         if(it->second.service==*service && !notice->tag().isEmpty() && notice->matches(it->second.notice.get())) {
-            const auto previous=it++->first;remove(previous,true);
+            // Chromium owns replacement of the tagged browser notification.
+            // Its nonpersistent event dispatcher can reuse the browser ID;
+            // dispatching close on the superseded controller may close the
+            // newly registered listener. Withdraw only our old portal ID.
+            const auto previous=it++->first;remove(previous,false);
         } else ++it;
     }
     if(entries_.size()>=16) {
