@@ -21,6 +21,7 @@ class Watcher(dbus.service.Object):
         self.verified = set()
         self.removed = False
         self.last_count = 0
+        self.inspect_pending = False
         self.acquire()
         bus.add_signal_receiver(self.owner_changed, signal_name="NameOwnerChanged",
                                 dbus_interface="org.freedesktop.DBus")
@@ -74,6 +75,10 @@ class Watcher(dbus.service.Object):
         pass
 
     @dbus.service.method(IFACE, in_signature="", out_signature="b")
+    def FixtureVerified(self):
+        return len(self.items) == 2 and tuple(sorted(self.items)) in self.verified
+
+    @dbus.service.method(IFACE, in_signature="", out_signature="b")
     def FixtureCycle(self):
         if self.cycled or len(self.items) != 2 or not self.verified:
             return False
@@ -103,39 +108,60 @@ class Watcher(dbus.service.Object):
         self.last_count = len(self.items)
         if len(self.items) != 2:
             return True
-        labels = set()
-        try:
-            for service in sorted(self.items):
-                proxy = bus.get_object(service, "/StatusNotifierItem", introspect=False)
-                props = dbus.Interface(proxy, PROPS)
-                tooltip = props.Get(ITEM, "ToolTip", timeout=1)
-                label = str(tooltip[2])
-                label=label.split(" — ",1)[0]
-                if label not in ("PDesktop Mail", "PDesktop Calendar"):
-                    return True
-                name = label.removeprefix("PDesktop ")
-                menu_path = str(props.Get(ITEM, "Menu", timeout=1))
-                menu = dbus.Interface(bus.get_object(service, menu_path, introspect=False),
-                                      "com.canonical.dbusmenu")
-                _, layout = menu.GetLayout(0, -1, ["label"], timeout=1)
-                def labels_of(node):
-                    _, attrs, children = node
-                    yield str(attrs.get("label", "")).replace("_", "").replace("&", "")
-                    for child in children:
-                        yield from labels_of(child)
-                actions = set(labels_of(layout))
-                if not {f"Show {name}", f"Hide {name}", f"Stop {name}", "Quit suite"} <= actions:
-                    return True
-                labels.add(label)
-        except dbus.DBusException:
+        # Never synchronously ask the client's Qt GUI thread for item
+        # properties while that thread may be calling this watcher. A
+        # synchronous cross-call can starve both participants.
+        if self.inspect_pending:
             return True
-        if labels == {"PDesktop Mail", "PDesktop Calendar"}:
-            generation = tuple(sorted(self.items))
-            if generation not in self.verified:
-                self.verified.add(generation)
-                print("Fixture host verified two distinct registered tray items and four service actions each.", flush=True)
-        if self.cycled and self.removed and labels == {"PDesktop Mail", "PDesktop Calendar"}:
-            print("Fixture host verified independent removal and renewed registration.", flush=True)
+        self.inspect_pending = True
+        generation = tuple(sorted(self.items))
+        labels = set()
+        def finish():
+            self.inspect_pending = False
+        def error(*_):
+            finish()
+        def inspect_item(index):
+            if tuple(sorted(self.items)) != generation:
+                finish()
+                return
+            if index == len(generation):
+                if labels == {"PDesktop Mail", "PDesktop Calendar"}:
+                    if generation not in self.verified:
+                        self.verified.add(generation)
+                        print("Fixture host verified two distinct registered tray items and four service actions each.", flush=True)
+                    if self.cycled and self.removed:
+                        print("Fixture host verified independent removal and renewed registration.", flush=True)
+                finish()
+                return
+            service = generation[index]
+            proxy = bus.get_object(service, "/StatusNotifierItem", introspect=False)
+            props = dbus.Interface(proxy, PROPS)
+            def got_tooltip(tooltip):
+                label = str(tooltip[2]).split(" — ", 1)[0]
+                if label not in ("PDesktop Mail", "PDesktop Calendar"):
+                    finish()
+                    return
+                name = label.removeprefix("PDesktop ")
+                def got_menu(path):
+                    menu = dbus.Interface(bus.get_object(service, str(path), introspect=False),
+                                          "com.canonical.dbusmenu")
+                    def got_layout(_, layout):
+                        def labels_of(node):
+                            _, attrs, children = node
+                            yield str(attrs.get("label", "")).replace("_", "").replace("&", "")
+                            for child in children:
+                                yield from labels_of(child)
+                        actions = set(labels_of(layout))
+                        if not {f"Show {name}", f"Hide {name}", f"Stop {name}", "Quit suite"} <= actions:
+                            finish()
+                            return
+                        labels.add(label)
+                        inspect_item(index + 1)
+                    menu.GetLayout(0, -1, ["label"], timeout=1,
+                                   reply_handler=got_layout, error_handler=error)
+                props.Get(ITEM, "Menu", timeout=1, reply_handler=got_menu, error_handler=error)
+            props.Get(ITEM, "ToolTip", timeout=1, reply_handler=got_tooltip, error_handler=error)
+        inspect_item(0)
         return True
 
 
