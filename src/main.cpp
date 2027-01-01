@@ -1223,6 +1223,7 @@ private:
             probe(lumo,url(lumo,popup),QStringLiteral("if(!isSecureContext||typeof Notification==='undefined')false;else{Notification.requestPermission().then(x=>{document.body.dataset.lumoPermission=x;try{const n=new Notification('Lumo fixture must not deliver');n.onshow=()=>document.body.dataset.lumoPermission='unexpected'}catch(e){}});true}"),[this]{advance();});break;
         case 14:
             probe(lumo,url(lumo,popup),QStringLiteral("document.body.dataset.lumoPermission==='denied'"),[this,lumo]{
+                if(++quietTicks_<10){busy_=false;return;}
                 if(manager_.noticeCount(lumo)||manager_.mailDot()||!portal(QStringLiteral("FixtureLumoCheck"))||!twoTrayItems()){fail();return;}
                 std::puts("Three-service fixture awaiting second launcher activation.");std::fflush(stdout);advance();
             });break;
@@ -1247,13 +1248,30 @@ private:
         case 19:
             probe(lumo,url(lumo,root),QStringLiteral("document.querySelector('#draft').value===''"),[this,lumo]{
                 if(same(lumo,false)||manager_.count()!=3||manager_.trayReady(lumo)||!twoTrayItems()){fail();return;}
-                std::puts("Three-service fixture passed: native menu lazy open, independent routing/popup reuse and draft/history retention, blocked unknown/unsolicited/frame routing, Lumo notification denied/no tray, repeat activation, genuine beforeunload cancel/confirm and independent fresh reopen.");
-                manager_.quit();
+                capture(lumo);
+                advance();
             });break;
+        case 20:
+            probe(lumo,url(lumo,root),QStringLiteral("window.onbeforeunload=e=>{e.preventDefault();e.returnValue='';};document.querySelector('#draft').value='quit-fixture';true"),[this,lumo]{
+                manager_.page(lumo)->setFixtureConfirm(false);click(lumo,QStringLiteral("draft"));
+            });break;
+        case 21:
+            manager_.quit();advance();break;
+        case 22:
+            if(!manager_.window(lumo)||manager_.page(lumo)->fixtureConfirms()<1)return;
+            probe(lumo,url(lumo,root),QStringLiteral("document.querySelector('#draft').value==='quit-fixture'"),[this,mail,cal,lumo]{
+                if(!same(lumo)||!same(mail,false)||!same(cal,false)||manager_.count()!=3||!twoTrayItems()||manager_.noticeCount(lumo)||manager_.mailDot()||!portal(QStringLiteral("FixtureLumoCheck"))){fail();return;}
+                manager_.page(lumo)->setFixtureConfirm(true);
+                std::puts("Three-service fixture passed: native menu lazy open, independent routing/popup reuse and draft/history retention, blocked unknown/unsolicited/frame routing, Lumo notification denied/no tray, repeat activation, genuine beforeunload cancel/confirm and independent fresh reopen; suite quit cancellation preserved all windows.");
+                manager_.quit();advance();
+            });break;
+        case 23:
+            // Successful suite quit exits the event loop; the deadline catches failure.
+            break;
         }
     }
     ServiceManager &manager_;QApplication &app_;QTimer timer_;
-    bool busy_=false;int stage_=0,rejected_=0;
+    bool busy_=false;int stage_=0,rejected_=0,quietTicks_=0;
     std::array<QPointer<RestrictedPage>,pdesktop::services.size()> pages_{};
     std::array<int,pdesktop::services.size()> histories_{};
 };

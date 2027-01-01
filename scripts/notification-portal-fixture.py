@@ -29,6 +29,7 @@ class Portal(dbus.service.Object):
         self.failed=0
         self.invalid=False
         self.lumo_baseline=None
+        self.calls=0
 
     @dbus.service.method(PROPS,in_signature="ss",out_signature="v")
     def Get(self,interface,prop):
@@ -38,6 +39,7 @@ class Portal(dbus.service.Object):
 
     @dbus.service.method(IFACE,in_signature="sa{sv}",out_signature="")
     def AddNotification(self,ident,payload):
+        self.calls+=1
         service={"PDesktop Mail":"Mail","PDesktop Calendar":"Calendar"}.get(str(payload.get("title","")))
         expected_body="New mail notification" if service=="Mail" else "Calendar notification"
         icon=f"io.github.izbhle.pdesktop.Dev.{str(service).lower()}"
@@ -63,6 +65,7 @@ class Portal(dbus.service.Object):
 
     @dbus.service.method(IFACE,in_signature="s",out_signature="")
     def RemoveNotification(self,ident):
+        self.calls+=1
         if ident in self.active:
             del self.active[str(ident)]
             self.removed.append(str(ident))
@@ -105,13 +108,13 @@ class Portal(dbus.service.Object):
     def FixtureLumoBegin(self):
         if self.active or self.invalid:
             return False
-        self.lumo_baseline=len(self.history)
+        self.lumo_baseline=self.calls
         return True
 
     @dbus.service.method(IFACE,in_signature="",out_signature="b")
     def FixtureLumoCheck(self):
-        result=self.lumo_baseline is not None and len(self.history)==self.lumo_baseline and not self.active and not self.invalid
-        if result: print("Fixture portal verified no Lumo notification delivery.",flush=True)
+        result=self.lumo_baseline is not None and self.calls==self.lumo_baseline and not self.active and not self.invalid
+        if result: print("Fixture portal verified no Lumo AddNotification or RemoveNotification calls.",flush=True)
         return result
 
     @dbus.service.method(IFACE,in_signature="",out_signature="b")

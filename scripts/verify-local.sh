@@ -119,5 +119,5 @@ fi
 lumo_pid=
 cat "$tmp/lumo-fixture.log"
 grep -q 'Three-service fixture passed:' "$tmp/lumo-fixture.log"
-grep -q 'Fixture portal verified no Lumo notification delivery' "$tmp/portal.log"
+grep -q 'Fixture portal verified no Lumo AddNotification or RemoveNotification calls' "$tmp/portal.log"
 flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-lumo
