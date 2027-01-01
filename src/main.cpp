@@ -51,7 +51,8 @@ public:
         }
         auto *buffer = new QBuffer(job);
         if (job->requestUrl().path() == QStringLiteral("/frame")) {
-            buffer->setData("<!doctype html><title>fixture frame</title><p>frame</p>");
+            buffer->setData("<!doctype html><title>fixture frame</title><p>frame</p>"
+                            "<script>parent.postMessage('pdesktop-frame-ready','*')</script>");
             buffer->open(QIODevice::ReadOnly);
             job->reply("text/html", buffer);
             return;
@@ -68,8 +69,15 @@ public:
                         "<a id=samePopup target='_blank' href='/same-popup'>same popup</a> "
                         "<a id=unknown href='https://example.invalid/blocked'>unknown</a> "
                         "<a id=unknownPopup target='_blank' href='https://example.invalid/blocked'>unknown popup</a> "
-                        "<iframe id=frame onload=\"this.dataset.loaded='yes'\" src='pdesktop-fixture://" + other + "/frame'></iframe>");
+                        "<script>addEventListener('message',e=>{const f=document.querySelector('#frame');"
+                        "if(f&&e.source===f.contentWindow&&e.origin==='pdesktop-fixture://" + other
+                        + "'&&e.data==='pdesktop-frame-ready')f.dataset.loaded='yes'})</script>"
+                        "<iframe id=frame src='pdesktop-fixture://" + other + "/frame'></iframe>");
         buffer->open(QIODevice::ReadOnly);
+        if (job->requestUrl().path()==QStringLiteral("/slow")) {
+            QTimer::singleShot(1000,job,[job,buffer]{ job->reply("text/html",buffer); });
+            return;
+        }
         job->reply("text/html", buffer);
     }
 };
@@ -211,7 +219,8 @@ private:
     void schedule(Service service, RestrictedPage *page, const QUrl &destination) {
         const auto epoch = ++epochs_[index(service)];
         QTimer::singleShot(0, page, [this,service,page,destination,epoch] {
-            if (epochs_[index(service)]==epoch && this->page(service)==page && page->url()!=destination)
+            if (epochs_[index(service)]==epoch && this->page(service)==page
+                && (page->url()!=destination || (page->isLoading() && page->requestedUrl()!=destination)))
                 page->load(destination);
         });
     }
@@ -453,13 +462,25 @@ private:
             });
             break;
         case 16:
+            probe(mail, url(mail,QStringLiteral("/latest?q=2#new")), QStringLiteral("document.querySelector('#fixture') !== null"), [this,mail] {
+                manager_.open(mail,url(mail,QStringLiteral("/slow")));
+                advance();
+            });
+            break;
+        case 17:
+            if (!manager_.page(mail)->isLoading() || manager_.page(mail)->requestedUrl()!=url(mail,QStringLiteral("/slow"))) return;
+            manager_.open(mail,url(mail,QStringLiteral("/latest?q=2#new")));
+            busy_ = true;
+            QTimer::singleShot(1300,this,[this]{advance();});
+            break;
+        case 18:
             probe(mail, url(mail, QStringLiteral("/latest?q=2#new")), QStringLiteral("document.querySelector('#fixture') !== null"), [this, calendar] {
                 if (manager_.count()!=2) { fail(); return; }
                 manager_.window(calendar)->close();
                 advance();
             });
             break;
-        case 17:
+        case 19:
             if (manager_.window(calendar)) return;
             probe(mail, url(mail, QStringLiteral("/latest?q=2#new")), QStringLiteral("document.querySelector('#fixture') !== null"), [this, mail] {
                 if (manager_.count()!=1) { fail(); return; }
@@ -467,9 +488,9 @@ private:
                 advance();
             });
             break;
-        case 18:
+        case 20:
             if (manager_.count()!=0) return;
-            std::puts("Router fixture passed: same and dual-direction targets, bidirectional popup reuse, same-service popup block, source DOM/history, blocked unknown navigation, loaded subframe isolation, latest queued target and independent closure.");
+            std::puts("Router fixture passed: same and dual-direction targets, bidirectional popup reuse, same-service popup block, source DOM/history, blocked unknown navigation, loaded subframe isolation, latest queued/in-flight target and independent closure.");
             app_.exit(0);
             break;
         }
