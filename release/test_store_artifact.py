@@ -73,6 +73,19 @@ def normalize_local_repo(root):
         cache.rmdir()
         print("Excluded validated local OSTree cache objects:",len(files))
 
+def restore_local_repo_dirs(root):
+    # Regular-file-only transport deliberately omits empty operational dirs.
+    # OSTree 2024.1 ostree-repo.c defines these exact state dirs at init.
+    # Restore only absent or empty local dirs, never a remote ref or object.
+    root=Path(root)
+    need(root.is_dir() and not root.is_symlink(),"invalid repository root")
+    for name in ("tmp","extensions","state","refs/remotes","refs/mirrors"):
+        target=root/name
+        need(target.parent.is_dir() and not target.parent.is_symlink(),"invalid state parent")
+        if target.exists() or target.is_symlink():
+            need(target.is_dir() and not target.is_symlink() and not any(target.iterdir()),"unexpected local repository state")
+        else: target.mkdir()
+
 def validate_repo(root, signed):
     root=Path(root)
     listing=inventory(root)
@@ -143,6 +156,7 @@ def extract(archive_path, destination, expected):
 if __name__=="__main__":
     mode=sys.argv[1]
     if mode=="normalize-local-repo": normalize_local_repo(sys.argv[2])
+    elif mode=="restore-local-repo-dirs": restore_local_repo_dirs(sys.argv[2])
     elif mode=="validate-transfer": print(validate_shape(sys.argv[2],"transfer"))
     elif mode=="validate-site": print(validate_shape(sys.argv[2],"site"))
     elif mode=="inventory": print(json.dumps(inventory(sys.argv[2]),sort_keys=True))

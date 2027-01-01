@@ -167,6 +167,13 @@ class GateTests(unittest.TestCase):
             config=repo/"config"; config.write_text("[core]\nrepo_version=1\nmode=archive-z2\n")
             (root/"payload.json").write_text("{}"); (root/"build.json").write_text("{}")
             self.assertEqual(validate_shape(root,"transfer"),commit)
+            from test_store_artifact import restore_local_repo_dirs
+            before=inventory(repo)
+            restore_local_repo_dirs(repo)
+            self.assertEqual(inventory(repo),before)
+            (repo/"refs/remotes/foreign").write_text("unexpected")
+            with self.assertRaises(Denied): restore_local_repo_dirs(repo)
+            (repo/"refs/remotes/foreign").unlink()
             (repo/".lock").touch()
             normalize_local_repo(repo)
             self.assertFalse((repo/".lock").exists())

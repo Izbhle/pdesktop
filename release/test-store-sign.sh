@@ -75,6 +75,7 @@ app=io.github.izbhle.pdesktop.Dev
 ref="app/$app/x86_64/test"
 commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$tmp/input/build.json")"
 test "$(python3 release/test_store_artifact.py validate-transfer "$tmp/input")" = "$commit"
+python3 release/test_store_artifact.py restore-local-repo-dirs "$tmp/input/repo"
 ostree --repo="$tmp/input/repo" fsck
 ostree --repo="$tmp/input/repo" prune --refs-only --no-prune >"$tmp/prune.log"
 grep -E 'No unreachable objects|Unreachable objects: 0' "$tmp/prune.log"

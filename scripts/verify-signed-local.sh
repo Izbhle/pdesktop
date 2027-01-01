@@ -120,6 +120,7 @@ assert extract(archive_path,destination,archive(root,archive_path))==inventory(r
 assert validate_repo(destination,False)==commit
 print("Actual unsigned archive round trip verified:",commit)
 PY
+python3 release/test_store_artifact.py restore-local-repo-dirs "$tmp/unsigned-shape-extracted"
 ostree --repo="$tmp/unsigned-shape-extracted" fsck
 ostree --repo="$tmp/unsigned-shape-regular" fsck
 ostree --repo="$tmp/unsigned-shape-regular" prune --refs-only --no-prune >"$tmp/shape-prune.log"
