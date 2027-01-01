@@ -41,7 +41,17 @@ for _ in $(seq 1 50); do
   sleep .2
 done
 test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-dbus-update-activation-environment XDG_RUNTIME_DIR WAYLAND_DISPLAY
+# Flatpak's renderer portal helper is launched by this D-Bus daemon. It
+# must resolve the same user installation as the app, not the runner's
+# original data root.
+activation_env=(HOME XDG_RUNTIME_DIR WAYLAND_DISPLAY)
+for name in XDG_DATA_HOME XDG_CACHE_HOME XDG_CONFIG_HOME; do
+  [[ ! -v "$name" ]] || activation_env+=("$name")
+done
+dbus-update-activation-environment "${activation_env[@]}"
+# Every real process invocation gets a host-side deadline in addition to
+# its in-app watchdog; a stuck portal/renderer cannot hold CI indefinitely.
+run_app() { timeout --signal=TERM --kill-after=10s 120s flatpak run "$@"; }
 # Explicit persistence probes are used only by the signed update proof.
 # The ordinary and signed candidate verification always invoke this script
 # with no arguments, executing every case below.
@@ -49,19 +59,19 @@ if [[ $# != 0 ]]; then
   test "$#" = 2
   [[ "$1" == "--fixture-write" || "$1" == "--fixture-read" ]]
   [[ "$2" =~ ^[0-9a-f]{32}$ ]]
-  flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" "$1" "$2"
+  run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" "$1" "$2"
   exit
 fi
 # CI runners are fresh. The Dev and dedicated fixture profiles keep app data
 # separate; the nonce makes the fixture checks repeatable in an existing Dev install.
 nonce="$(tr -d '-' </proc/sys/kernel/random/uuid)"
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-write "$nonce"
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-read "$nonce"
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-isolated "$nonce"
-flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-mail
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-router "$nonce"
-flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-calendar
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-no-tray
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-write "$nonce"
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-read "$nonce"
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-isolated "$nonce"
+run_app --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-mail
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-router "$nonce"
+run_app --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-calendar
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-no-tray
 /usr/bin/python3 scripts/statusnotifier-fixture.py >"$tmp/watcher.log" 2>&1 &
 watcher_pid=$!
 for _ in $(seq 1 50); do
@@ -69,7 +79,7 @@ for _ in $(seq 1 50); do
   sleep .2
 done
 grep -q 'watcher/host ready' "$tmp/watcher.log"
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-tray >"$tmp/tray.log" 2>&1 &
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-tray >"$tmp/tray.log" 2>&1 &
 tray_pid=$!
 for _ in $(seq 1 250); do
   grep -q 'awaiting second activation' "$tmp/tray.log" && break
@@ -80,7 +90,7 @@ if ! grep -q 'awaiting second activation' "$tmp/tray.log"; then
   cat "$tmp/tray.log" "$tmp/watcher.log"
   exit 1
 fi
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-activate
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-activate
 if ! wait "$tray_pid"; then
   cat "$tmp/tray.log" "$tmp/watcher.log"
   exit 1
@@ -97,7 +107,7 @@ for _ in $(seq 1 50); do
   sleep .2
 done
 grep -q 'notification portal ready' "$tmp/portal.log"
-if ! flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-notifications >"$tmp/notification.log" 2>&1; then
+if ! run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-notifications >"$tmp/notification.log" 2>&1; then
   cat "$tmp/notification.log" "$tmp/portal.log"
   exit 1
 fi
@@ -106,7 +116,7 @@ grep -q 'Notification fixture passed:' "$tmp/notification.log"
 grep -q 'same-tag replacement and independent services' "$tmp/portal.log"
 grep -q 'final withdrawal and no active notices' "$tmp/portal.log"
 if grep -q 'PRIVATE_MARKER_NOT_FOR_NATIVE\|unexpected payload' "$tmp/portal.log" "$tmp/notification.log"; then exit 1; fi
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-lumo >"$tmp/lumo-fixture.log" 2>&1 &
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-lumo >"$tmp/lumo-fixture.log" 2>&1 &
 lumo_pid=$!
 for _ in $(seq 1 300); do
   grep -q 'awaiting second launcher activation' "$tmp/lumo-fixture.log" && break
@@ -117,7 +127,7 @@ if ! grep -q 'awaiting second launcher activation' "$tmp/lumo-fixture.log"; then
   cat "$tmp/lumo-fixture.log" "$tmp/portal.log"
   exit 1
 fi
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-lumo-activate
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-lumo-activate
 if ! wait "$lumo_pid"; then
   cat "$tmp/lumo-fixture.log" "$tmp/portal.log"
   exit 1
@@ -126,4 +136,4 @@ lumo_pid=
 cat "$tmp/lumo-fixture.log"
 grep -q 'Three-service fixture passed:' "$tmp/lumo-fixture.log"
 grep -q 'Fixture portal verified no Lumo AddNotification or RemoveNotification calls' "$tmp/portal.log"
-flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-lumo
+run_app --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-lumo

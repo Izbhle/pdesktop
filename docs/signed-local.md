@@ -13,7 +13,7 @@ payload into a distinct signed candidate commit, and exercises actual same-ref
 HTTP installation/update with separate clean temporary remote/keyring/cache
 roots. This tests update transport, not new behavior from identical bytes. The
 full installed fixture and genuine unauthenticated Mail/Calendar/Lumo smoke is
-the existing ordinary regression harness, called without rebuilding. A separate
+the existing ordinary regression harness, called without rebuilding in a fresh D-Bus session inheriting the exact isolated client installation and profile paths. Each real app launch has a bounded host timeout. A separate
 fixture write/read across update verifies persistence without real account data.
 
 The proof uses an offline ephemeral cert-only primary and protected

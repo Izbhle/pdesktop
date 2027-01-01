@@ -209,8 +209,9 @@ flatpak install --user --noninteractive -y proof "$ref"
 verify_app "$old" proof
 test "$(flatpak info --user --show-commit "$runtime")" = "${upstream[$runtime]}"
 nonce="$(tr -d '-' </proc/sys/kernel/random/uuid)"
-bash scripts/verify-installed.sh --fixture-write "$nonce"
+dbus-run-session -- bash scripts/verify-installed.sh --fixture-write "$nonce"
 test -d "$HOME/.var/app/$app"
+echo 'Prior signed install fixture profile written in isolated client session.'
 # Negative copies, never alter the source repositories. Use the no-delta
 # signed candidate for deterministic required commit/object verification.
 cp -a "$tmp/no-delta" "$web/wrong"
@@ -255,9 +256,9 @@ flatpak update --user --noninteractive -y --no-deps "$ref"
 verify_app "$new" proof
 verify_remote proof "$url"
 test "$(flatpak info --user --show-commit "$runtime")" = "${upstream[$runtime]}"
-bash scripts/verify-installed.sh --fixture-read "$nonce"
+dbus-run-session -- bash scripts/verify-installed.sh --fixture-read "$nonce"
 echo 'Verified same-ref signed update and the prior synthetic profile.'
-bash scripts/verify-installed.sh
+dbus-run-session -- bash scripts/verify-installed.sh
 # Clean client using second entry route without importing from a local folder.
 # No runtime duplicate is needed for this artifact-only entry-route check;
 # the primary client has an actual full runtime installation.
