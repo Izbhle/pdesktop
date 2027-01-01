@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 [Desktop Entry]
 Type=Application
-Name=PDesktop Mail (Development)
-Comment=Independent development shell for Proton Mail web
+Name=PDesktop (Development)
+Comment=Independent development shell for Proton web services
 Exec=pdesktop
+Icon=io.github.izbhle.pdesktop.Dev
 Terminal=false
 Categories=Network;Email;

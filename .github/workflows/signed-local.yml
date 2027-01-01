@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Signed local Flatpak proof
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  signed-local:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install local build and proof tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder weston dbus-x11 elfutils python3-dbus python3-gi ostree gnupg appstream desktop-file-utils
+      - name: Build once and verify isolated signed repository
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: dbus-run-session -- bash scripts/verify-signed-local.sh
