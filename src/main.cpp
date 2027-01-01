@@ -41,6 +41,7 @@
 #include <QWebEngineUrlSchemeHandler>
 #include <QWebEngineView>
 #include <unistd.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <cstdio>
 
@@ -52,14 +53,28 @@ enum class Mode { Normal, FixtureWrite, FixtureRead, FixtureIsolated, FixtureRou
 
 class FixtureHandler final : public QWebEngineUrlSchemeHandler {
 public:
-    using QWebEngineUrlSchemeHandler::QWebEngineUrlSchemeHandler;
+    explicit FixtureHandler(bool permissionFixture,QObject *parent):QWebEngineUrlSchemeHandler(parent),permissionFixture_(permissionFixture){}
     void requestStarted(QWebEngineUrlRequestJob *job) override
     {
-        if (!pdesktop::allowedFixtureNavigation(job->requestUrl())) {
+        const bool wrongOrigin=permissionFixture_ && job->requestUrl()==QUrl(QStringLiteral("pdesktop-fixture://unrecognized/permission-test"));
+        if (!wrongOrigin && !pdesktop::allowedFixtureNavigation(job->requestUrl())) {
             job->fail(QWebEngineUrlRequestJob::UrlNotFound);
             return;
         }
         auto *buffer = new QBuffer(job);
+        if (wrongOrigin) {
+            buffer->setData(R"HTML(<!doctype html><meta charset=utf-8><title>unrecognized fixture</title><script>
+                (async()=>{if(!isSecureContext||typeof Notification==='undefined'){parent.postMessage('wrong-origin-api-unavailable','*');return;}
+                const permission=await Notification.requestPermission();
+                if(permission!=='denied'){parent.postMessage('wrong-origin-not-denied','*');return;}
+                let shown=false;try{const n=new Notification('PRIVATE_MARKER_NOT_FOR_NATIVE_WRONG');n.onshow=()=>shown=true;}catch(e){}
+                setTimeout(()=>parent.postMessage(shown?'wrong-origin-not-denied':'wrong-origin-denied','*'),350);
+                })();
+                </script>)HTML");
+            buffer->open(QIODevice::ReadOnly);
+            job->reply("text/html",buffer);
+            return;
+        }
         if (job->requestUrl().path() == QStringLiteral("/frame")) {
             buffer->setData("<!doctype html><title>fixture frame</title><p>frame</p>"
                             "<script>parent.postMessage('pdesktop-frame-ready','*')</script>");
@@ -90,13 +105,15 @@ public:
         }
         job->reply("text/html", buffer);
     }
+private:
+    bool permissionFixture_;
 };
 
 class RestrictedPage final : public QWebEnginePage {
 public:
     using Relay = std::function<void(Service, const QUrl &)>;
-    RestrictedPage(QWebEngineProfile *profile, Service service, bool fixture, Relay relay, QObject *parent)
-        : QWebEnginePage(profile, parent), service_(service), fixture_(fixture), relay_(std::move(relay))
+    RestrictedPage(QWebEngineProfile *profile, Service service, bool fixture, bool permissionFixture, Relay relay, QObject *parent)
+        : QWebEnginePage(profile, parent), service_(service), fixture_(fixture), permissionFixture_(permissionFixture), relay_(std::move(relay))
     {
         connect(this, &QWebEnginePage::newWindowRequested, this,
                 [this](QWebEngineNewWindowRequest &request) {
@@ -113,6 +130,7 @@ public:
 protected:
     bool acceptNavigationRequest(const QUrl &url, NavigationType kind, bool mainFrame) override
     {
+        if(permissionFixture_ && !mainFrame && url==QUrl(QStringLiteral("pdesktop-fixture://unrecognized/permission-test")))return true;
         const auto route = pdesktop::classify(service_, url, fixture_, mainFrame, kind == NavigationTypeLinkClicked);
         if (route == Route::Stay)
             return true;
@@ -129,6 +147,7 @@ protected:
 private:
     Service service_;
     bool fixture_;
+    bool permissionFixture_;
     Relay relay_;
     int rejectedMainFrames_ = 0;
 };
@@ -193,13 +212,13 @@ public:
     int count() const { return (windows_[0] ? 1 : 0) + (windows_[1] ? 1 : 0); }
     bool notificationActive(Service service) const {
         auto *p=page(service);
-        return presenter_ && p && consent_[index(service)]
+        return presenter_ && p && p->renderProcessPid()>0 && consent_[index(service)]
             && pdesktop::supportedOrigin(p->url(),fixture_)==service;
     }
     bool mailDot() const { return tray_&&tray_->mailDot(); }
     size_t noticeCount(Service service) const { return presenter_?presenter_->count(service):0; }
     bool invokeConsent(Service service,bool enabled) {
-        auto *action=consentActions_[index(service)];
+        auto *action=consentActions_[index(service)].data();
         if(!action)return false;
         if(action->isChecked()!=enabled)action->trigger();
         return action->isChecked()==enabled;
@@ -207,9 +226,9 @@ public:
     void consent(Service service,bool enabled) {
         auto *w=window(service);
         if(enabled && (!presenter_||!w||!w->isVisible()||!page(service)
-            || pdesktop::supportedOrigin(page(service)->url(),fixture_)!=service)) enabled=false;
+            || page(service)->renderProcessPid()<=0 || pdesktop::supportedOrigin(page(service)->url(),fixture_)!=service)) enabled=false;
         consent_[index(service)]=enabled;
-        if(auto *action=consentActions_[index(service)]) {
+        if(auto *action=consentActions_[index(service)].data()) {
             const QSignalBlocker blocker(action);action->setChecked(enabled);
         }
         auto permission=profile_.queryPermission(pdesktop::home(service,fixture_),QWebEnginePermission::PermissionType::Notifications);
@@ -220,6 +239,8 @@ public:
             if(service==Service::Mail&&tray_)tray_->setMailDot(false);
         }
     }
+    void expectFixtureRendererLoss(Service service) {if(fixture_&&presenter_)expectedLoss_[index(service)]=true;}
+    bool observedFixtureRendererLoss(Service service) const{return observedLoss_[index(service)];}
     bool trayReady(Service service) const { return tray_ && tray_->ready(service); }
     bool invokeTray(Service service,TrayController::Action action) { return tray_ && tray_->invoke(service,action); }
     void restore() {
@@ -292,7 +313,7 @@ public:
         const auto label = QString::fromLatin1(pdesktop::definition(service).label);
         window->setWindowTitle(QStringLiteral("PDesktop %1 (development)").arg(label));
         auto *v = new QWebEngineView(window);
-        auto *p = new RestrictedPage(&profile_, service, fixture_,
+        auto *p = new RestrictedPage(&profile_, service, fixture_,fixture_&&presenter_,
             [this, service](Service target, const QUrl &destination) {
                 if (singleSmoke_) return; // each genuine smoke validates exactly one service
                 QPointer<RestrictedPage> originating = page(service);
@@ -330,7 +351,7 @@ public:
                 [this,service,p](QWebEnginePermission permission) {
             const bool exact=permission.permissionType()==QWebEnginePermission::PermissionType::Notifications
                 && pdesktop::supportedOrigin(permission.origin(),fixture_)==service
-                && page(service)==p && window(service) && window(service)->isVisible()
+                && page(service)==p && this->window(service) && this->window(service)->isVisible()
                 && notificationActive(service);
             if(exact) permission.grant(); else permission.deny();
         });
@@ -339,7 +360,14 @@ public:
                 && pdesktop::supportedOrigin(url,fixture_)!=service) consent(service,false);
         });
         connect(p, &QWebEnginePage::renderProcessTerminated, this,
-                [this](QWebEnginePage::RenderProcessTerminationStatus, int) {
+                [this,service,p](QWebEnginePage::RenderProcessTerminationStatus, int) {
+            if(page(service)!=p)return;
+            if(presenter_)consent(service,false);
+            if(fixture_&&presenter_&&expectedLoss_[index(service)]) {
+                expectedLoss_[index(service)]=false;
+                observedLoss_[index(service)]=true;
+                return;
+            }
             if (smoke_) app_.exit(3);
             else QMessageBox::critical(nullptr, QStringLiteral("PDesktop"),
                                        QStringLiteral("Web renderer stopped. Reopen the service to retry."));
@@ -371,6 +399,7 @@ private:
     std::unique_ptr<TrayController> tray_;
     std::unique_ptr<NotificationPresenter> presenter_;
     std::array<bool,2> consent_{};
+    std::array<bool,2> expectedLoss_{},observedLoss_{};
     std::array<QPointer<QAction>,2> consentActions_{};
     std::array<bool,2> stopping_{};
     bool quitting_=false;
@@ -854,85 +883,106 @@ private:
                 if(!consent(calendar,true))return;
                 mailPage_=manager_.page(mail);mailPid_=mailPage_->renderProcessPid();
                 mailHistory_=mailPage_->history()->count();
+                advance();
+            });break;
+        case 4:
+            execute(mail,QStringLiteral(R"JS((()=>{const f=document.createElement('iframe');f.id='wrongOrigin';addEventListener('message',e=>{if(e.source===f.contentWindow&&e.origin==='pdesktop-fixture://unrecognized')document.body.dataset.wrong=e.data});f.src='pdesktop-fixture://unrecognized/permission-test';document.body.appendChild(f);return true})())JS"));
+            break;
+        case 5:
+            probe(mail,QStringLiteral("document.body.dataset.wrong==='wrong-origin-denied'"),[this,mail]{
+                if(manager_.noticeCount(mail)!=0||manager_.mailDot()){fail();return;}
+                std::puts("Actual secure wrong-origin web permission and notification denied.");
                 manager_.hide(mail);
                 advance();
             });break;
-        case 4:execute(calendar,request);break;
-        case 5:
+        case 6:execute(calendar,request);break;
+        case 7:
             probe(calendar,granted,[this,calendar]{
                 manager_.hide(calendar);advance();
             });break;
-        case 6:execute(mail,send(QStringLiteral("noticeA"),QStringLiteral("replace-tag")));break;
-        case 7:
+        case 8:execute(mail,send(QStringLiteral("noticeA"),QStringLiteral("replace-tag")));break;
+        case 9:
             if(manager_.noticeCount(mail)!=1||!manager_.mailDot())return;
             execute(mail,send(QStringLiteral("noticeB"),QStringLiteral("replace-tag")));break;
-        case 8:
+        case 10:
             if(manager_.noticeCount(mail)!=1||!manager_.mailDot())return;
             execute(calendar,send(QStringLiteral("noticeC"),QStringLiteral("replace-tag")));break;
-        case 9:
+        case 11:
             if(manager_.noticeCount(mail)!=1||manager_.noticeCount(calendar)!=1||!manager_.mailDot())return;
             if(!control(QStringLiteral("FixtureCheckReplacement")))return;
             if(!control(QStringLiteral("FixtureUntrusted"),{QStringLiteral("Mail")}))return;
             busy_=true;QTimer::singleShot(400,this,[this,mail]{
                 if(manager_.window(mail)->isVisible()||!manager_.mailDot()){fail();return;}advance();
             });break;
-        case 10:
+        case 12:
             if(!control(QStringLiteral("FixtureAction"),{QStringLiteral("Mail"),QStringLiteral("open"),false}))return;
             advance();break;
-        case 11:
+        case 13:
             if(!visible(mail)||visible(calendar)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
             probe(mail,QStringLiteral("document.body.dataset.clicked==='yes'"),[this,mail]{
                 if(manager_.page(mail)!=mailPage_||mailPage_->renderProcessPid()!=mailPid_||mailPage_->history()->count()!=mailHistory_){fail();return;}
                 advance();
             });break;
-        case 12:
+        case 14:
             if(!control(QStringLiteral("FixtureAction"),{QStringLiteral("Calendar"),QStringLiteral("dismiss"),false}))return;
             advance();break;
-        case 13:
+        case 15:
             if(manager_.noticeCount(calendar)!=0||manager_.mailDot()||visible(calendar))return;
             execute(mail,send(QStringLiteral("webClose"),QStringLiteral("close-tag")));break;
-        case 14:
+        case 16:
             if(manager_.noticeCount(mail)!=1)return;
             execute(mail,QStringLiteral("window.webClose.close();true"));break;
-        case 15:
+        case 17:
             if(manager_.noticeCount(mail)!=0)return;
             manager_.open(calendar);
             if(!consent(calendar,false))return;
             advance();break;
-        case 16:execute(calendar,request);break;
-        case 17:
+        case 18:execute(calendar,request);break;
+        case 19:
             probe(calendar,denied,[this,calendar]{
                 if(manager_.noticeCount(calendar)!=0||!consent(calendar,true))return;advance();
             });break;
-        case 18:execute(calendar,request);break;
-        case 19:
+        case 20:execute(calendar,request);break;
+        case 21:
             probe(calendar,granted,[this]{
                 if(!control(QStringLiteral("FixtureFailNext")))return;
                 advance();
             });break;
-        case 20:execute(calendar,send(QStringLiteral("unavailable"),QStringLiteral("failure-tag")));break;
-        case 21:
+        case 22:execute(calendar,send(QStringLiteral("unavailable"),QStringLiteral("failure-tag")));break;
+        case 23:
             if(!control(QStringLiteral("FixtureFailureObserved")))return;
             if(manager_.noticeCount(calendar)!=0){fail();return;}
             execute(mail,send(QStringLiteral("stopNotice"),QStringLiteral("stop-tag")));break;
-        case 22:
+        case 24:
             if(manager_.noticeCount(mail)!=1)return;
-            manager_.stop(mail);advance();break;
-        case 23:
-            if(manager_.window(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
+            {
+                auto *p=manager_.page(mail),*other=manager_.page(calendar);
+                if(!p||!other||p->renderProcessPid()==other->renderProcessPid()||!rendererSandboxed(p)){fail();return;}
+                manager_.hide(mail);
+                manager_.expectFixtureRendererLoss(mail);
+                const auto pid=p->renderProcessPid();
+                if(::kill(static_cast<pid_t>(pid),SIGKILL)!=0){fail();return;}
+                advance();
+            }break;
+        case 25:
+            if(!manager_.observedFixtureRendererLoss(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
             if(!control(QStringLiteral("FixtureAction"),{QStringLiteral("Mail"),QStringLiteral("open"),true}))return;
             busy_=true;QTimer::singleShot(400,this,[this,mail]{
-                if(manager_.window(mail)){fail();return;}advance();
+                if(!manager_.window(mail)||manager_.window(mail)->isVisible()){fail();return;}
+                std::puts("Renderer termination invalidated consent, notice and dot; stale action did not restore it.");
+                manager_.stop(mail);
+                advance();
             });break;
-        case 24:
-            execute(calendar,QStringLiteral("document.body.dataset.geo='pending';navigator.geolocation.getCurrentPosition(()=>document.body.dataset.geo='unexpected',()=>document.body.dataset.geo='denied');true"));break;
-        case 25:
-            probe(calendar,QStringLiteral("document.body.dataset.geo==='denied'"),[this]{advance();});break;
         case 26:
-            execute(calendar,send(QStringLiteral("quitNotice"),QStringLiteral("quit-tag")));break;
+            if(manager_.window(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
+            execute(calendar,QStringLiteral("document.body.dataset.geo='pending';navigator.geolocation.getCurrentPosition(()=>document.body.dataset.geo='unexpected',()=>document.body.dataset.geo='denied');true"));break;
         case 27:
+            probe(calendar,QStringLiteral("document.body.dataset.geo==='denied'"),[this]{advance();});break;
+        case 28:
+            execute(calendar,send(QStringLiteral("quitNotice"),QStringLiteral("quit-tag")));break;
+        case 29:
             if(manager_.noticeCount(calendar)!=1||manager_.mailDot())return;
-            std::puts("Notification fixture passed: actual secure web permission/request/notification, generic portal presentation, replacement, independent notices, untrusted/stale action block, restoration/indicator, dismissal, web close, revoke, denied other type, presenter failure, stop and quit cleanup.");
+            std::puts("Notification fixture passed: actual secure web permission/request/notification, generic portal presentation, replacement, independent notices, untrusted/stale action block, restoration/indicator, dismissal, web close, revoke, denied wrong origin/other type, presenter failure, renderer-loss invalidation, stop and quit cleanup.");
             manager_.quit();break;
         }
     }
@@ -994,7 +1044,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
     settings->setAttribute(QWebEngineSettings::DnsPrefetchEnabled, false);
     settings->setUnknownUrlSchemePolicy(QWebEngineSettings::DisallowUnknownUrlSchemes);
     if (fixture)
-        profile.installUrlSchemeHandler("pdesktop-fixture", new FixtureHandler(&profile));
+        profile.installUrlSchemeHandler("pdesktop-fixture", new FixtureHandler(mode==Mode::FixtureNotifications,&profile));
 
     QObject::connect(&profile, &QWebEngineProfile::downloadRequested,
                      &profile, [](QWebEngineDownloadRequest *request) { request->cancel(); });
