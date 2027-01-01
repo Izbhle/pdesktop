@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 export LC_ALL=C
 test "${GITHUB_ACTIONS:-}" = true
-test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
+test "${GITHUB_EVENT_NAME:-}" = issue_comment
 python3 - <<'PY'
 import sys,json
 sys.path.insert(0,"release")

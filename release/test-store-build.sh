@@ -3,7 +3,7 @@
 # Future secret-free exact source build only. Disabled until reviewed activation.
 set -euo pipefail
 test "${GITHUB_ACTIONS:-}" = true
-test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
+test "${GITHUB_EVENT_NAME:-}" = issue_comment
 python3 - <<'PY'
 import sys,json
 sys.path.insert(0,"release")

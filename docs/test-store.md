@@ -10,8 +10,7 @@ mirroring. The genuine Mail, Calendar and Lumo baseline remains unchanged.
 ## Inert source and authority boundary
 
 `release/test-store-trust.json` is disabled. Its intended URL is not authority.
-The staged workflow contains **literal false gates on every job**, only a
-future manual dispatch trigger, no tag/push/comment/PR release trigger and no
+The staged workflow contains **literal false gates on every job**, only a future owner-created, exact pinned merged activation PR Conversation trigger; no tag/push/PR executable-context release trigger and no
 actual tag creation, credential, upload, or Pages setting change. The
 read-only source validation workflow executes deterministic rejection tests on
 PR/main. Final trust configuration requires the actual owner public-only
@@ -30,12 +29,11 @@ assessed retention/update publication path is prepared.
 
 ## Future request and proof
 
-A canonical unedited owner-authored comment on the specifically activated
-release issue supplies the exact grammar (one line per field, without a
+A canonical unedited owner-authored top-level comment on the specifically pinned, merged activation PR Conversation supplies the exact grammar (one line per field, without a
 trailing newline):
 
 ```text
-PDesktop test release request v1
+PDesktop test tag request v1
 Tag: v0.1.0
 Source: <exact merged source SHA>
 PR: <source pull request number>
@@ -55,10 +53,10 @@ PDesktop independent verdict: APPROVE
 Head: <exact reviewed PR head SHA>
 ```
 
-A future dispatch uses only its comment ID. Admission verifies owner/repository
+The separate later publication request begins `PDesktop test publication request v1`, repeats all exact evidence, and adds `Tag-request: <tag-only comment ID>` and `Tag-run: <successful tag-only run ID>`. The tag-only workflow uses only contents:write for creating one immutable annotated ref after independent read-only admission. No sign/publish jobs on that workflow. Publication checks exact tag annotation, tag-only actual successful mutation job and prior owner request. A created Conversation event uses its exact comment ID and corroborates server-side immutable body/actor/parent. Admission verifies owner/repository
 numeric identity and parent/author, grammar, unedited chronology, immutable annotated tag
 resolution, exact reviewed merge and tree, independent review anchor, four
-successful exact main CI runs predating request, selected source equal to the exact current independently reviewed control main and app version. A fresh exact first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
+successful exact main CI runs predating request, selected source equal to the exact current independently reviewed control main and app version. A fresh exact owner-created Conversation first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
 The coordinator verifies independent Reviewer evidence and actual applicable
 authority; a GitHub COMMENT alone does not establish a separate human reviewer.
 Request, tag, source and signed prior receipt are revalidated before publish,

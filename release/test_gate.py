@@ -10,7 +10,7 @@ from test_store_artifact import inventory,archive,extract,validate_shape
 
 ROOT=Path(__file__).resolve().parents[1]
 TRUST=json.loads((ROOT/"release/test-store-trust.json").read_text())
-BODY="\n".join(("PDesktop test release request v1","Tag: v0.1.0","Source: "+"a"*40,"PR: 19","Review: 123","Head: "+"b"*40,"Ordinary: 31","Security: 32","Signed-proof: 33","Release-validation: 34","Prior-receipt: none"))
+BODY="\n".join(("PDesktop test tag request v1","Tag: v0.1.0","Source: "+"a"*40,"PR: 99","Review: 123","Head: "+"b"*40,"Ordinary: 31","Security: 32","Signed-proof: 33","Release-validation: 34","Prior-receipt: none"))
 AT="2027-01-01T22:00:00Z"
 EARLIER="2027-01-01T21:00:00Z"
 
@@ -21,10 +21,10 @@ class GateTests(unittest.TestCase):
         self.repo={"id":1520474093,"owner":{"id":5260595},"full_name":"Izbhle/pdesktop","default_branch":"main"}
         self.actor={"type":"User","id":5260595}
         url="https://api.github.com/repos/Izbhle/pdesktop/issues/99"
-        self.issue={"id":1234,"number":99,"state":"open","url":url,"user":self.actor}
+        self.issue={"id":1234,"number":99,"state":"closed","url":url,"user":self.actor,"pull_request":{"url":"https://api.github.com/repos/Izbhle/pdesktop/pulls/99","merged_at":EARLIER}}
         self.comment={"id":1000,"issue_url":url,"user":self.actor,"author_association":"OWNER","created_at":AT,"updated_at":AT,"body":BODY}
         self.admitted=request(self.trust,self.repo,self.issue,self.comment,1000)
-        self.pr={"number":19,"merged":True,"merge_commit_sha":"a"*40,"head":{"sha":"b"*40,"repo":{"id":1520474093}},"base":{"ref":"main","repo":{"id":1520474093}},"merged_at":EARLIER}
+        self.pr={"number":99,"user":self.actor,"merged":True,"merge_commit_sha":"a"*40,"head":{"sha":"b"*40,"repo":{"id":1520474093}},"base":{"ref":"main","repo":{"id":1520474093}},"merged_at":EARLIER}
         self.review={"id":123,"commit_id":"b"*40,"state":"COMMENTED","user":self.actor,"body":"PDesktop independent verdict: APPROVE\nHead: "+"b"*40,"submitted_at":EARLIER}
         self.runs={key:{"id":self.admitted[key],"name":name,"path":WORKFLOW_PATHS[key],"run_attempt":1,"head_sha":"a"*40,"head_branch":"main","event":"push","status":"completed","conclusion":"success","repository":{"id":1520474093},"head_repository":{"id":1520474093},"updated_at":EARLIER} for key,name in WORKFLOWS.items()}
     def assert_source(self):
@@ -32,21 +32,20 @@ class GateTests(unittest.TestCase):
     def test_inert_exact_default(self):
         with self.assertRaisesRegex(Denied,"disabled"): require_enabled(TRUST)
         self.assertIs(TRUST["enabled"],False)
-        self.assertIsNone(TRUST["release_issue_number"])
-        self.assertIsNone(TRUST["release_issue_id"])
+        self.assertTrue((TRUST["release_issue_number"] is None and TRUST["release_issue_id"] is None) or (positive(TRUST["release_issue_number"]) and positive(TRUST["release_issue_id"])))
         self.assertIs(TRUST["initial_pages_absence_verified"],False)
         self.assertEqual(TRUST["expected_test_url"],"https://izbhle.github.io/pdesktop/")
     def test_valid_synthetic_request_and_source(self):
         self.assert_source()
         prior(self.admitted,{"state":"absent"})
     def test_bad_grammar(self):
-        for body in (BODY+"\n",BODY+"\nrun now",BODY.replace("v0.1.0","v0.1.0-rc.1"),BODY.replace("v0.1.0","v00.1.0"),BODY.replace("PR: 19","PR: -19"),BODY.replace("Source: "+"a"*40,"Source: $(echo bad)")):
+        for body in (BODY+"\n",BODY+"\nrun now",BODY.replace("v0.1.0","v0.1.0-rc.1"),BODY.replace("v0.1.0","v00.1.0"),BODY.replace("PR: 99","PR: -19"),BODY.replace("Source: "+"a"*40,"Source: $(echo bad)")):
             with self.subTest(body=body),self.assertRaises(Denied): parse(body)
     def test_wrong_owner_and_edited_comment(self):
         for patch in ({"user":{"id":999,"type":"User"}},{"user":{"id":5260595,"type":"Bot"}},{"updated_at":"2027-01-01T22:00:01Z"},{"issue_url":"https://api.github.com/repos/Izbhle/pdesktop/issues/98"},{"id":1001}):
             with self.subTest(patch=patch),self.assertRaises(Denied): request(self.trust,self.repo,self.issue,{**self.comment,**patch},1000)
     def test_wrong_repo_and_issue(self):
-        for repo,issue in (({**self.repo,"id":2},self.issue),(self.repo,{**self.issue,"id":8}),(self.repo,{**self.issue,"pull_request":{}}),(self.repo,{**self.issue,"state":"closed"})):
+        for repo,issue in (({**self.repo,"id":2},self.issue),(self.repo,{**self.issue,"id":8}),(self.repo,{**self.issue,"pull_request":{}}),(self.repo,{**self.issue,"state":"open"})):
             with self.assertRaises(Denied): request(self.trust,repo,issue,self.comment,1000)
     def test_tag_and_tree(self):
         for tag,tree,relation in (("d"*40,"c"*40,"identical"),("a"*40,"d"*40,"identical"),("a"*40,"c"*40,"diverged"),("a"*40,"c"*40,"ahead")):
@@ -69,21 +68,49 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(Denied): prior(self.admitted,{"state":"unknown"})
         with self.assertRaises(Denied): prior(admitted,{"state":"absent"})
     def test_inert_workflow_shape(self):
-        text=(ROOT/".github/workflows/test-store-release.yml").read_text()
-        self.assertNotIn("pull_request_target",text)
-        self.assertNotIn("issue_comment:",text)
-        self.assertNotIn("push:",text)
-        self.assertNotIn("pull_request:",text)
-        self.assertIn("  workflow_dispatch:",text)
-        jobs=re.findall(r"^  ([a-z]+):\n    if: \$\{\{ false \}\}$",text,re.M)
-        self.assertEqual(jobs,["admit","build","sign","test","revalidate","deploy","live"])
-        self.assertEqual(text.count("secrets."),2)
-        self.assertIn("environment: pdesktop-test-signing",text)
-        for line in text.splitlines():
-            if "uses: " in line: self.assertRegex(line,r"uses: actions/[a-z-]+@[0-9a-f]{40}(?: |$)")
-        self.assertIn("cancel-in-progress: false",text)
-        self.assertEqual(text.count("pages: write"),1)
-        self.assertEqual(text.count("id-token: write"),1)
+        for filename,expected in (("test-store-release.yml",["admit","build","sign","test","revalidate","deploy","live"]),("test-store-tag.yml",["admit","create-tag"])):
+            text=(ROOT/".github/workflows"/filename).read_text()
+            for forbidden in ("pull_request_target","workflow_dispatch:","push:","pull_request:"):
+                self.assertNotIn(forbidden,text)
+            self.assertIn("  issue_comment:\n    types: [created]",text)
+            jobs=re.findall(r"^  ([a-z-]+):\n    if: \$\{\{ false \}\}$",text,re.M)
+            self.assertEqual(jobs,expected)
+            self.assertIn("cancel-in-progress: false",text)
+            self.assertIn("group: pdesktop-test-store-release",text)
+            for line in text.splitlines():
+                if "uses: " in line: self.assertRegex(line,r"uses: actions/[a-z-]+@[0-9a-f]{40}(?: |$)")
+            if filename=="test-store-tag.yml":
+                self.assertNotIn("secrets.",text)
+                self.assertNotIn("pages: write",text)
+                self.assertNotIn("id-token: write",text)
+                self.assertEqual(text.count("contents: write"),1)
+            else:
+                self.assertEqual(text.count("secrets."),2)
+                self.assertIn("environment: pdesktop-test-signing",text)
+                self.assertEqual(text.count("pages: write"),1)
+                self.assertEqual(text.count("id-token: write"),1)
+                self.assertNotIn("contents: write",text)
+    def test_conversation_event_and_distinct_publication(self):
+        payload={"action":"created","sender":self.actor,"repository":self.repo,"issue":self.issue,"comment":self.comment}
+        event(self.trust,payload,"tag",1000,self.comment)
+        for patch in ({"action":"edited"},{"sender":{"type":"User","id":9}},{"issue":{**self.issue,"pull_request":None}},{"comment":{**self.comment,"body":"changed"}}):
+            with self.assertRaises(Denied): event(self.trust,{**payload,**patch},"tag",1000,self.comment)
+        with self.assertRaises(Denied): event(self.trust,payload,"publication",1000,self.comment)
+        publication_body=BODY.replace("test tag request","test publication request")+"\nTag-request: 1000\nTag-run: 4000"
+        self.assertEqual(parse(publication_body)["kind"],"publication")
+        with self.assertRaises(Denied): parse(BODY+"\nTag-request: 1000\nTag-run: 4000")
+        with self.assertRaises(Denied): parse(BODY.replace("test tag request","test publication request"))
+    def test_tag_history_and_replay(self):
+        publication={**parse(BODY.replace("test tag request","test publication request")+"\nTag-request: 1000\nTag-run: 4000"),"request_id":1001,"requested_at":"2027-01-01T22:10:00Z"}
+        run={"id":4000,"path":".github/workflows/test-store-tag.yml","event":"issue_comment","head_sha":"a"*40,"head_branch":"main","run_attempt":1,"status":"completed","conclusion":"success","actor":{"id":5260595},"repository":{"id":1520474093},"head_repository":{"id":1520474093},"display_title":"PDesktop test tag request 1000","updated_at":"2027-01-01T22:02:00Z"}
+        jobs=[{"name":"create-tag","conclusion":"success","status":"completed","run_id":4000,"head_sha":"a"*40,"run_attempt":1}]
+        annotation={"tag":"v0.1.0","object":{"type":"commit","sha":"a"*40},"message":tag_annotation(self.admitted,4000),"tagger":{"date":"2027-01-01T22:01:00Z"}}
+        tag_history(publication,self.admitted,run,jobs,annotation)
+        for patch in ({"request_id":1000},{"source":"e"*40},{"tag_run":4001},{"tag_request":999}):
+            with self.assertRaises(Denied): tag_history({**publication,**patch},self.admitted,run,jobs,annotation)
+        with self.assertRaises(Denied): tag_history(publication,self.admitted,{**run,"run_attempt":2},jobs,annotation)
+        with self.assertRaises(Denied): tag_history(publication,self.admitted,run,[{**jobs[0],"conclusion":"skipped"}],annotation)
+        with self.assertRaises(Denied): tag_history(publication,self.admitted,run,jobs,{**annotation,"message":"arbitrary"})
     def test_archive_roundtrip_and_rejections(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)/"source"; root.mkdir(); (root/"payload").write_text("synthetic")

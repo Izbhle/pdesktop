@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Draft inert source; no privileged tag execution until assessed activation.
+name: PDesktop test-store tag only
+run-name: PDesktop test tag request ${{ github.event.comment.id }}
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+concurrency:
+  group: pdesktop-test-store-release
+  cancel-in-progress: false
+jobs:
+  admit:
+    if: ${{ false }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+      deployments: read
+    outputs:
+      source: ${{ steps.request.outputs.source }}
+      tag: ${{ steps.request.outputs.tag }}
+      control_sha: ${{ steps.request.outputs.control_sha }}
+      request_id: ${{ steps.request.outputs.request_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_COMMENT_ID: ${{ github.event.comment.id }}
+          REQUEST_KIND: tag
+          ADMISSION_RECEIPT: ${{ runner.temp }}/tag-admission.json
+        run: python3 release/test_store_admit.py
+  create-tag:
+    if: ${{ false }}
+    needs: admit
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit.outputs.control_sha }}
+          persist-credentials: false
+      - name: Create one annotated immutable tag, no publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADMITTED_SOURCE: ${{ needs.admit.outputs.source }}
+          ADMITTED_TAG: ${{ needs.admit.outputs.tag }}
+          ADMITTED_REQUEST_ID: ${{ needs.admit.outputs.request_id }}
+        run: python3 release/test_store_tag.py

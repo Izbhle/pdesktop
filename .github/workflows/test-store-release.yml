@@ -1,15 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # INERT SOURCE PREPARATION. Do not remove any literal-false gates without
 # independently assessed activation and scoped owner authorization.
-name: Disabled PDesktop test-store release
-run-name: PDesktop test request ${{ inputs.request_comment_id }}
+name: PDesktop test-store publication
+run-name: PDesktop test publication request ${{ github.event.comment.id }}
 on:
-  workflow_dispatch:
-    inputs:
-      request_comment_id:
-        description: Exact canonical owner release-request comment ID (future activation only)
-        required: true
-        type: string
+  issue_comment:
+    types: [created]
 permissions: {}
 concurrency:
   group: pdesktop-test-store-release
@@ -40,7 +36,8 @@ jobs:
         id: request
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUEST_COMMENT_ID: ${{ inputs.request_comment_id }}
+          REQUEST_COMMENT_ID: ${{ github.event.comment.id }}
+          REQUEST_KIND: publication
           ADMISSION_RECEIPT: ${{ runner.temp }}/admission.json
         run: python3 release/test_store_admit.py
       - id: receipt
@@ -194,6 +191,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REQUEST_COMMENT_ID: ${{ needs.admit.outputs.request_id }}
+          REQUEST_KIND: publication
           ADMISSION_RECEIPT: ${{ runner.temp }}/revalidated.json
         run: |
           python3 release/test_store_admit.py

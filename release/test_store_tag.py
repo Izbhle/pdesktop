@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Future narrowly scoped annotated-tag mutation only; never publish."""
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import urllib.error
+import urllib.request
+from test_store_admit import API,fetch,opener
+from test_store_gate import *
+
+def post(path, value):
+    req=urllib.request.Request(API+path,method="POST",
+        headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json","Content-Type":"application/json","User-Agent":"PDesktop-tag-only"},
+        data=json.dumps(value).encode())
+    with opener.open(req,timeout=15) as result:
+        need(result.status==201,"tag API did not create object/ref")
+        data=result.read(1000001);need(len(data)<=1000000,"tag response exceeds bound")
+        return json.loads(data)
+
+def main():
+    trust=json.loads(Path("release/test-store-trust.json").read_text())
+    require_enabled(trust)
+    need(os.environ.get("GITHUB_EVENT_NAME")=="issue_comment" and os.environ.get("GITHUB_REF")=="refs/heads/main" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1" and os.environ.get("GITHUB_ACTOR_ID")=="5260595","tag-only trusted first attempt required")
+    need(os.environ.get("GITHUB_WORKFLOW_REF")=="Izbhle/pdesktop/.github/workflows/test-store-tag.yml@refs/heads/main","tag-only workflow identity mismatch")
+    run_id=int(os.environ["GITHUB_RUN_ID"])
+    sha=os.environ["ADMITTED_SOURCE"]
+    comment_id=int(os.environ["ADMITTED_REQUEST_ID"])
+    tag=os.environ["ADMITTED_TAG"]
+    need(re.fullmatch(SHA,sha) and sha==os.environ.get("GITHUB_SHA") and sha==os.environ.get("GITHUB_WORKFLOW_SHA") and positive(comment_id) and positive(run_id) and tag=="v0.1.0","tag-only admitted values invalid")
+    body=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    parsed=parse(body.get("comment",{}).get("body"))
+    need(parsed["kind"]=="tag" and parsed["source"]==sha and parsed["tag"]==tag and parsed["pr"]==trust["release_issue_number"],"event tag-only admission mismatch")
+    event(trust,body,"tag",comment_id,body["comment"])
+    token=os.environ["GH_TOKEN"]
+    get=lambda path:json.loads(fetch(API+path,token))
+    identity(trust,get(""))
+    need(get("/branches/main")["commit"]["sha"]==sha,"main moved before tag")
+    refpath="/git/ref/tags/"+tag
+    need(fetch(API+refpath,token,allow_absent=True) is None,"tag already exists")
+    message=tag_annotation({**parsed,"request_id":comment_id},run_id)
+    date=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Separate immutable annotated object and ref creation; no update/force route.
+    created=post("/git/tags",{"tag":tag,"message":message,"object":sha,"type":"commit","tagger":{"name":"PDesktop test-store release","email":"5260595+Izbhle@users.noreply.github.com","date":date}})
+    annotation=created.get("sha")
+    need(type(annotation) is str and re.fullmatch(SHA,annotation),"tag object receipt missing")
+    need(get("/branches/main")["commit"]["sha"]==sha,"main moved before ref creation")
+    need(fetch(API+refpath,token,allow_absent=True) is None,"tag ref appeared; stop without overwrite")
+    result=post("/git/refs",{"ref":"refs/tags/"+tag,"sha":annotation})
+    need(result.get("ref")=="refs/tags/"+tag and result.get("object",{}).get("sha")==annotation,"tag ref receipt mismatch")
+    live=get(refpath); obj=get("/git/tags/"+annotation)
+    need(live.get("ref")=="refs/tags/"+tag and live.get("object",{}).get("type")=="tag" and live["object"].get("sha")==annotation,"tag ref readback mismatch")
+    need(obj.get("tag")==tag and obj.get("message")==message and obj.get("object",{}).get("sha")==sha and obj["object"].get("type")=="commit","tag annotation readback mismatch")
+    print("Verified immutable annotated tag-only receipt:",tag,sha,annotation,"request",comment_id,"run",run_id)
+if __name__=="__main__":
+    try: main()
+    except Exception as exc:
+        # Never retry uncertain mutation; reconcile exact ref from externally
+        # verified state before any new action. No publication from this path.
+        raise SystemExit("Tag-only refused or unconfirmed: "+(str(exc) if isinstance(exc,Denied) else type(exc).__name__))
