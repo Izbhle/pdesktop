@@ -22,6 +22,7 @@ private slots:
         QTest::newRow("wrong port") << QString("https://mail.proton.me:8443/") << false;
         QTest::newRow("http") << QString("http://mail.proton.me/") << false;
         QTest::newRow("file") << QString("file:///etc/passwd") << false;
+        QTest::newRow("external protocol") << QString("mailto:test@example.invalid") << false;
         QTest::newRow("data") << QString("data:text/html,test") << false;
         QTest::newRow("relative") << QString("//mail.proton.me/") << false;
     }

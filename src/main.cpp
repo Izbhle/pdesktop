@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <QWebEngineDownloadRequest>
+#include <QWebEngineLoadingInfo>
 #include <QWebEnginePage>
 #include <QWebEnginePermission>
 #include <QWebEngineProfile>
@@ -18,12 +19,13 @@
 #include <QWebEngineUrlSchemeHandler>
 #include <QWebEngineView>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <cstdio>
 
 namespace {
 const QUrl mailUrl(QStringLiteral("https://mail.proton.me/"));
 const QUrl fixtureUrl(QStringLiteral("pdesktop-fixture://local/index"));
-enum class Mode { Normal, FixtureWrite, FixtureRead, MailSmoke };
+enum class Mode { Normal, FixtureWrite, FixtureRead, FixtureIsolated, MailSmoke };
 
 class FixtureHandler final : public QWebEngineUrlSchemeHandler {
 public:
@@ -46,16 +48,23 @@ class RestrictedPage final : public QWebEnginePage {
 public:
     RestrictedPage(QWebEngineProfile *profile, bool fixture, QObject *parent)
         : QWebEnginePage(profile, parent), fixture_(fixture) {}
+    int rejectedMainFrames() const { return rejectedMainFrames_; }
 protected:
     bool acceptNavigationRequest(const QUrl &url, NavigationType, bool mainFrame) override
     {
-        if (fixture_)
-            return pdesktop::allowedFixtureNavigation(url);
-        return !mainFrame || pdesktop::allowedMailNavigation(url);
+        const bool allowed = fixture_ ? pdesktop::allowedFixtureNavigation(url)
+            : (!mainFrame || pdesktop::allowedMailNavigation(url));
+        if (mainFrame && !allowed)
+            ++rejectedMainFrames_;
+        return allowed;
     }
     QWebEnginePage *createWindow(WebWindowType) override { return nullptr; }
+    // Remote page console text can contain sensitive URLs or user data.
+    void javaScriptConsoleMessage(JavaScriptConsoleMessageLevel, const QString &, int,
+                                  const QString &) override {}
 private:
     bool fixture_;
+    int rejectedMainFrames_ = 0;
 };
 
 // Require per-renderer corroboration, not merely the parent Flatpak's seccomp flag.
@@ -87,12 +96,15 @@ bool rendererSandboxed(qint64 pid)
         && browserDepth > 0 && depth(fields) > browserDepth;
 }
 
-int run(QApplication &app, Mode mode)
+int run(QApplication &app, Mode mode, const QString &nonce)
 {
-    const bool fixture = mode == Mode::FixtureWrite || mode == Mode::FixtureRead;
+    const bool fixture = mode == Mode::FixtureWrite || mode == Mode::FixtureRead
+        || mode == Mode::FixtureIsolated;
     const bool smoke = mode != Mode::Normal;
-    const QString profileName = fixture ? QStringLiteral("fixture")
-        : (smoke ? QStringLiteral("mail-smoke") : QStringLiteral("mail"));
+    const QString profileName = mode == Mode::FixtureIsolated ? QStringLiteral("fixture-isolated")
+        : (fixture ? QStringLiteral("fixture")
+                   : (smoke ? QStringLiteral("mail-smoke") : QStringLiteral("mail")));
+    app.setQuitOnLastWindowClosed(!smoke);
     const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     const QString root = appData + QStringLiteral("/profiles/") + profileName;
     if (appData.isEmpty() || !QDir().mkpath(root + QStringLiteral("/storage"))
@@ -113,11 +125,14 @@ int run(QApplication &app, Mode mode)
     settings->setAttribute(QWebEngineSettings::LocalContentCanAccessFileUrls, false);
     settings->setAttribute(QWebEngineSettings::AllowRunningInsecureContent, false);
     settings->setAttribute(QWebEngineSettings::DnsPrefetchEnabled, false);
+    settings->setUnknownUrlSchemePolicy(QWebEngineSettings::DisallowUnknownUrlSchemes);
     if (fixture)
         profile.installUrlSchemeHandler("pdesktop-fixture", new FixtureHandler(&profile));
 
     QObject::connect(&profile, &QWebEngineProfile::downloadRequested,
                      &profile, [](QWebEngineDownloadRequest *request) { request->cancel(); });
+    bool acceptingCallbacks = true;
+    int generation = 0;
     QWebEngineView view;
     auto *page = new RestrictedPage(&profile, fixture, &view);
     view.setPage(page);
@@ -145,9 +160,26 @@ int run(QApplication &app, Mode mode)
         });
         auto *poll = new QTimer(page);
         poll->setInterval(500);
-        QObject::connect(page, &QWebEnginePage::loadFinished, poll,
-                         [poll](bool ok) { if (ok) poll->start(); });
-        QObject::connect(page, &QWebEnginePage::loadStarted, poll, &QTimer::stop);
+        QObject::connect(page, &QWebEnginePage::loadingChanged, poll,
+                         [&, poll](const QWebEngineLoadingInfo &info) {
+            if (info.status() == QWebEngineLoadingInfo::LoadStartedStatus) {
+                ++generation;
+                poll->stop();
+                return;
+            }
+            if (info.status() != QWebEngineLoadingInfo::LoadSucceededStatus || info.isErrorPage())
+                return;
+            if (mode == Mode::MailSmoke) {
+                if (info.errorDomain() != QWebEngineLoadingInfo::HttpStatusCodeDomain
+                    || info.errorCode() < 200 || info.errorCode() >= 300
+                    || !pdesktop::allowedMailNavigation(info.url())) {
+                    std::fputs("Mail did not return a successful HTTPS document.\n", stderr);
+                    app.exit(5);
+                    return;
+                }
+            }
+            poll->start();
+        });
         QObject::connect(poll, &QTimer::timeout, &app,
                          [&, page, poll] {
             poll->stop();
@@ -158,18 +190,35 @@ int run(QApplication &app, Mode mode)
                 return;
             }
             QString script;
+            // nonce is constrained to 32 ASCII hex characters before Qt starts.
             if (mode == Mode::FixtureWrite)
-                script = QStringLiteral("document.querySelector('#fixture') !== null && (localStorage.setItem('pdesktop-test','fixture-value'), localStorage.getItem('pdesktop-test') === 'fixture-value')");
+                script = QStringLiteral("document.querySelector('#fixture') !== null && (localStorage.setItem('pdesktop-test','%1'), localStorage.getItem('pdesktop-test') === '%1')").arg(nonce);
             else if (mode == Mode::FixtureRead)
-                script = QStringLiteral("document.querySelector('#fixture') !== null && localStorage.getItem('pdesktop-test') === 'fixture-value'");
+                script = QStringLiteral("document.querySelector('#fixture') !== null && localStorage.getItem('pdesktop-test') === '%1'").arg(nonce);
+            else if (mode == Mode::FixtureIsolated)
+                script = QStringLiteral("document.querySelector('#fixture') !== null && localStorage.getItem('pdesktop-test') !== '%1'").arg(nonce);
             else {
                 if (!pdesktop::allowedMailNavigation(page->url())) {
                     app.exit(7);
                     return;
                 }
-                script = QStringLiteral("location.protocol === 'https:' && document.body !== null && document.body.innerText.trim().length > 20 && document.title.trim().length > 0");
+                // Identify a rendered, genuine Proton unauthenticated page instead
+                // of accepting any successful HTML, error, or interstitial.
+                script = QStringLiteral(R"JS((() => {
+                    const text = document.body?.innerText || '';
+                    const title = document.title || '';
+                    const identity = /\bproton\s+(?:mail|account)\b/i.test(title);
+                    const blocked = /unsupported browser|browser (?:is )?not supported|access denied|too many requests|service unavailable|verify you are human|enable javascript|temporarily unavailable/i.test(text);
+                    const signIn = /sign[- ]in|log[- ]in/i.test(text);
+                    const form = document.querySelector('input[type="password"], input[autocomplete="username"], input[name="username"], input#username');
+                    return location.protocol === 'https:' && identity && signIn && !!form && !blocked;
+                })())JS");
             }
-            page->runJavaScript(script, [&, page, poll](const QVariant &result) {
+            const int requestGeneration = generation;
+            page->runJavaScript(script, [&, page, poll, requestGeneration](const QVariant &result) {
+                // Qt may invoke callbacks while the page is being destroyed.
+                if (!acceptingCallbacks || requestGeneration != generation)
+                    return;
                 if (!result.toBool()) {
                     if (mode == Mode::MailSmoke) {
                         poll->start();
@@ -179,11 +228,38 @@ int run(QApplication &app, Mode mode)
                     app.exit(8);
                     return;
                 }
-                std::puts("Document loaded; isolated profile; renderer seccomp/no-new-privs and distinct PID namespace verified.");
-                // Allow asynchronous WebEngine DOM storage writes to settle before
-                // destroying the view and profile in normal reverse ownership order.
-                QTimer::singleShot(mode == Mode::FixtureWrite ? 3000 : 0, page,
-                                   [&app] { app.exit(0); });
+                const auto finish = [&app] {
+                    std::puts("Document loaded; isolated profile; renderer seccomp/no-new-privs and distinct PID namespace verified.");
+                    app.exit(0);
+                };
+                if (mode == Mode::FixtureRead) {
+                    const int previousRejected = page->rejectedMainFrames();
+                    // Exercise the actual page's navigation override, not just
+                    // the URL classifier. The fixture launch has no network.
+                    page->load(QUrl(QStringLiteral("https://example.invalid/blocked")));
+                    QTimer::singleShot(500, page, [&, page, previousRejected, finish] {
+                        if (page->rejectedMainFrames() <= previousRejected || page->url() != fixtureUrl) {
+                            std::fputs("Blocked navigation did not retain the fixture.\n", stderr);
+                            app.exit(9);
+                            return;
+                        }
+                        page->runJavaScript(QStringLiteral("document.querySelector('#fixture') !== null"),
+                                            [&, finish](const QVariant &retained) {
+                            if (!acceptingCallbacks)
+                                return;
+                            if (!retained.toBool()) {
+                                app.exit(9);
+                                return;
+                            }
+                            std::puts("Disallowed top-level navigation rejected; originating document retained.");
+                            finish();
+                        });
+                    });
+                    return;
+                }
+                // Allow asynchronous WebEngine DOM storage writes to settle
+                // before destroying view and profile in reverse ownership order.
+                QTimer::singleShot(mode == Mode::FixtureWrite ? 3000 : 0, page, finish);
             });
         });
     } else {
@@ -195,6 +271,7 @@ int run(QApplication &app, Mode mode)
     }
     view.load(fixture ? fixtureUrl : mailUrl);
     const int result = app.exec();
+    acceptingCallbacks = false;
     return result;
 }
 }
@@ -202,12 +279,21 @@ int run(QApplication &app, Mode mode)
 int main(int argc, char **argv)
 {
     Mode mode = Mode::Normal;
-    if (argc == 2 && QByteArray(argv[1]) == "--fixture-write") mode = Mode::FixtureWrite;
-    else if (argc == 2 && QByteArray(argv[1]) == "--fixture-read") mode = Mode::FixtureRead;
+    QString nonce;
+    if (argc == 3 && QByteArray(argv[1]) == "--fixture-write") mode = Mode::FixtureWrite;
+    else if (argc == 3 && QByteArray(argv[1]) == "--fixture-read") mode = Mode::FixtureRead;
+    else if (argc == 3 && QByteArray(argv[1]) == "--fixture-isolated") mode = Mode::FixtureIsolated;
     else if (argc == 2 && QByteArray(argv[1]) == "--smoke-mail") mode = Mode::MailSmoke;
     else if (argc != 1) {
-        std::fputs("Usage: pdesktop [--fixture-write | --fixture-read | --smoke-mail]\n", stderr);
+        std::fputs("Usage: pdesktop [--fixture-write NONCE | --fixture-read NONCE | --fixture-isolated NONCE | --smoke-mail]\n", stderr);
         return 2;
+    }
+    if (argc == 3) {
+        nonce = QString::fromLatin1(argv[2]);
+        if (nonce.size() != 32 || !QRegularExpression(QStringLiteral("^[a-f0-9]{32}$")).match(nonce).hasMatch()) {
+            std::fputs("Fixture nonce must be 32 lowercase hex characters.\n", stderr);
+            return 2;
+        }
     }
     if (geteuid() == 0 || !qgetenv("QTWEBENGINE_DISABLE_SANDBOX").isEmpty()
         || !qgetenv("QTWEBENGINE_CHROMIUM_FLAGS").isEmpty()
@@ -216,6 +302,8 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    // Keep newly created profile files private on native development runs too.
+    umask(0077);
     QWebEngineUrlScheme scheme("pdesktop-fixture");
     scheme.setSyntax(QWebEngineUrlScheme::Syntax::Host);
     scheme.setFlags(QWebEngineUrlScheme::SecureScheme);
@@ -226,5 +314,6 @@ int main(int argc, char **argv)
     QApplication app(qtArgc, qtArgv);
     app.setOrganizationName(QStringLiteral("PDesktopDevelopment"));
     app.setApplicationName(QStringLiteral("PDesktopDev"));
-    return run(app, mode);
+    app.setDesktopFileName(QStringLiteral("io.github.izbhle.pdesktop.Dev"));
+    return run(app, mode, nonce);
 }

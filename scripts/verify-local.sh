@@ -23,9 +23,11 @@ for _ in $(seq 1 50); do
   sleep .2
 done
 test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
-# Fresh, disposable HOME is not passed to Flatpak; app-specific storage is kept
-# separate by the Dev ID. CI runners are fresh and the fixture profile uses no
-# real service. The write/read modes are repeatable in an existing Dev install.
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-write
-flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-read
+dbus-update-activation-environment XDG_RUNTIME_DIR WAYLAND_DISPLAY
+# CI runners are fresh. The Dev and dedicated fixture profiles keep app data
+# separate; the nonce makes the fixture checks repeatable in an existing Dev install.
+nonce="$(tr -d '-' </proc/sys/kernel/random/uuid)"
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-write "$nonce"
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-read "$nonce"
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-isolated "$nonce"
 flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-mail
