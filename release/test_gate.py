@@ -32,7 +32,8 @@ class GateTests(unittest.TestCase):
     def test_inert_exact_default(self):
         with self.assertRaisesRegex(Denied,"disabled"): require_enabled(TRUST)
         self.assertIs(TRUST["enabled"],False)
-        self.assertTrue((TRUST["release_issue_number"] is None and TRUST["release_issue_id"] is None) or (positive(TRUST["release_issue_number"]) and positive(TRUST["release_issue_id"])))
+        self.assertEqual(TRUST["release_issue_number"],22)
+        self.assertEqual(TRUST["release_issue_id"],7438044251)
         self.assertIs(TRUST["initial_pages_absence_verified"],False)
         self.assertEqual(TRUST["expected_test_url"],"https://izbhle.github.io/pdesktop/")
     def test_valid_synthetic_request_and_source(self):
@@ -111,6 +112,35 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(Denied): tag_history(publication,self.admitted,{**run,"run_attempt":2},jobs,annotation)
         with self.assertRaises(Denied): tag_history(publication,self.admitted,run,[{**jobs[0],"conclusion":"skipped"}],annotation)
         with self.assertRaises(Denied): tag_history(publication,self.admitted,run,jobs,{**annotation,"message":"arbitrary"})
+    def test_tag_only_mutation_positive_and_races(self):
+        from test_store_tag import create_immutable_tag
+        sha="a"*40; annotation="c"*40; tag="v0.1.0"; message="synthetic"
+        def simulate(mode):
+            writes=[]; reads=0; absences=0
+            def get(path):
+                nonlocal reads
+                if path=="/branches/main":
+                    reads+=1
+                    return {"commit":{"sha":("b"*40 if mode=="main-race" and reads==2 else sha)}}
+                if path=="/git/ref/tags/"+tag: return {"ref":"refs/tags/"+tag,"object":{"type":"tag","sha":annotation}}
+                if path=="/git/tags/"+annotation: return {"tag":tag,"message":message,"object":{"type":"commit","sha":sha}}
+                raise AssertionError(path)
+            def absent():
+                nonlocal absences
+                absences+=1
+                return not (mode=="existing" or mode=="ref-race" and absences==2)
+            def post(path,value):
+                writes.append(path)
+                if path=="/git/tags": return {"sha":annotation}
+                if mode=="uncertain": raise RuntimeError("synthetic transport loss")
+                return {"ref":"refs/tags/"+tag,"object":{"sha":annotation}}
+            if mode=="pass":
+                self.assertEqual(create_immutable_tag(get,post,absent,sha,tag,message,AT),annotation)
+                self.assertEqual(writes,["/git/tags","/git/refs"])
+            else:
+                with self.assertRaises((Denied,RuntimeError)): create_immutable_tag(get,post,absent,sha,tag,message,AT)
+                self.assertEqual(writes,[] if mode=="existing" else ["/git/tags","/git/refs"] if mode=="uncertain" else ["/git/tags"])
+        for mode in ("pass","existing","main-race","ref-race","uncertain"): simulate(mode)
     def test_archive_roundtrip_and_rejections(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)/"source"; root.mkdir(); (root/"payload").write_text("synthetic")

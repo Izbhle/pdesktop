@@ -131,7 +131,7 @@ def tag_history(publication, tag_request, run, jobs, annotation):
 def source(admitted, tag_sha, pr, review, main_relation, runs, app_version, head_tree, source_tree):
     need(tag_sha == admitted["source"], "tag source mismatch")
     need(version(admitted["tag"]) == tuple(map(int,app_version.split("."))), "AppStream version mismatch")
-    need(pr.get("number") == admitted["pr"] and pr.get("merged") is True and pr.get("user",{}).get("id")==5260595, "source PR not owner-merged")
+    need(pr.get("number") == admitted["pr"] and pr.get("merged") is True and pr.get("user",{}).get("id")==5260595 and pr.get("user",{}).get("type")=="User", "source PR not owner-merged")
     need(pr.get("merge_commit_sha") == admitted["source"], "source is not exact merge")
     need(pr.get("head",{}).get("sha") == admitted["head"] and pr.get("base",{}).get("ref") == "main", "reviewed head/base mismatch")
     need(pr.get("base",{}).get("repo",{}).get("id") == 1520474093 and pr.get("head",{}).get("repo",{}).get("id") == 1520474093, "PR repository mismatch")
@@ -139,7 +139,7 @@ def source(admitted, tag_sha, pr, review, main_relation, runs, app_version, head
     need(review.get("id") == admitted["review"] and review.get("commit_id") == admitted["head"], "review does not bind head")
     # Canonical independent direct review is separately verified by coordinator;
     # GitHub's shared authenticated account may record the exact verdict COMMENT.
-    need(review.get("state") in ("APPROVED","COMMENTED") and review.get("user",{}).get("id") == 5260595, "review anchor invalid")
+    need(review.get("state") in ("APPROVED","COMMENTED") and review.get("user",{}).get("id") == 5260595 and review.get("user",{}).get("type")=="User", "review anchor invalid")
     need(review.get("body") == "PDesktop independent verdict: APPROVE\nHead: "+admitted["head"], "noncanonical or ambiguous review verdict")
     need(time(pr["merged_at"]) <= time(admitted["requested_at"]) and time(review["submitted_at"]) <= time(pr["merged_at"]), "review/merge ordering mismatch")
     need(main_relation == "identical", "first-store source must be the exact current reviewed control main")

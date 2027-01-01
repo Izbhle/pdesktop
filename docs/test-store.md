@@ -29,7 +29,7 @@ assessed retention/update publication path is prepared.
 
 ## Future request and proof
 
-A canonical unedited owner-authored top-level comment on the specifically pinned, merged activation PR Conversation supplies the exact grammar (one line per field, without a
+A canonical unedited owner-authored top-level comment on the specifically pinned, merged activation PR #22 Conversation (REST issue ID 7438044251) supplies the exact grammar (one line per field, without a
 trailing newline):
 
 ```text

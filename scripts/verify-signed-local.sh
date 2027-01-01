@@ -99,6 +99,23 @@ web="$tmp/web"
 mkdir "$web"
 prior="$tmp/prior"
 candidate="$tmp/candidate"
+# Exercise the exact future first-store transfer allowlist against REAL
+# archive-z2 output of the same finalized payload, with no second build,
+# durable key or publication. This is only disposable local proof.
+flatpak build-export --exclude='/lib/debug/*' "$tmp/unsigned-shape" "$tmp/build" test
+flatpak build-update-repo "$tmp/unsigned-shape"
+cp -a --no-preserve=links "$tmp/unsigned-shape" "$tmp/unsigned-shape-regular"
+python3 - "$tmp/unsigned-shape-regular" <<'PY'
+import sys
+sys.path.insert(0,"release")
+from test_store_artifact import validate_repo
+print("Actual unsigned first-store transfer structure verified:",validate_repo(sys.argv[1],False))
+PY
+ostree --repo="$tmp/unsigned-shape-regular" fsck
+ostree --repo="$tmp/unsigned-shape-regular" prune --refs-only --no-prune >"$tmp/shape-prune.log"
+cat "$tmp/shape-prune.log"
+grep -E 'No unreachable objects|Unreachable objects: 0' "$tmp/shape-prune.log"
+rm -rf "$tmp/unsigned-shape" "$tmp/unsigned-shape-regular"
 flatpak build-export --subject="PDesktop ephemeral proof source $source_sha" --exclude='/lib/debug/*' --gpg-sign="$fpr" --gpg-homedir="$gpg_home" "$prior" "$tmp/build" test
 flatpak build-update-repo --gpg-sign="$fpr" --gpg-homedir="$gpg_home" "$prior"
 old="$(ostree --repo="$prior" rev-parse "$ref")"
@@ -126,6 +143,14 @@ cp -a "$candidate" "$tmp/no-delta"
 flatpak build-update-repo --generate-static-deltas --static-delta-jobs=2 --gpg-sign="$fpr" --gpg-homedir="$gpg_home" "$candidate"
 test -d "$candidate/deltas"
 test -s "$candidate/summary.sig"
+cp -a --no-preserve=links "$candidate" "$tmp/signed-shape-regular"
+python3 - "$tmp/signed-shape-regular" <<'PY'
+import sys
+sys.path.insert(0,"release")
+from test_store_artifact import validate_repo
+print("Actual signed first-store repository structure verified:",validate_repo(sys.argv[1],True))
+PY
+rm -rf "$tmp/signed-shape-regular"
 printf 'Candidate with deltas: '; python3 scripts/signed-local-evidence.py size "$candidate"
 ostree --repo="$candidate" summary --view
 sha256sum "$prior/summary" "$prior/summary.sig" "$candidate/summary" "$candidate/summary.sig" "$tmp/payload.json"
