@@ -1,0 +1,36 @@
+{
+  "app-id": "io.github.izbhle.pdesktop.Dev",
+  "runtime": "org.kde.Platform",
+  "runtime-version": "6.12",
+  "sdk": "org.kde.Sdk",
+  "command": "pdesktop",
+  "finish-args": [
+    "--share=network",
+    "--socket=wayland",
+    "--device=dri"
+  ],
+  "modules": [
+    {
+      "name": "pdesktop",
+      "buildsystem": "simple",
+      "build-commands": [
+        "cmake -S . -B .pdesktop-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/app -DBUILD_TESTING=ON",
+        "cmake --build .pdesktop-build",
+        "ctest --test-dir .pdesktop-build --output-on-failure",
+        "cmake --install .pdesktop-build"
+      ],
+      "sources": [
+        {
+          "type": "dir",
+          "path": ".",
+          "skip": [
+            ".git",
+            ".flatpak-builder",
+            "build",
+            ".pdesktop-build"
+          ]
+        }
+      ]
+    }
+  ]
+}
