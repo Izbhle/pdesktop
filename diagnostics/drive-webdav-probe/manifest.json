@@ -1,0 +1,25 @@
+{
+  "app-id": "io.github.izbhle.pdesktop.DriveBridgeProbe",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "25.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "drive-bridge-probe",
+  "finish-args": [
+    "--share=network"
+  ],
+  "modules": [
+    {
+      "name": "synthetic-gateway",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -Dm755 gateway.py /app/bin/drive-bridge-probe"
+      ],
+      "sources": [
+        {
+          "type": "file",
+          "path": "gateway.py"
+        }
+      ]
+    }
+  ]
+}

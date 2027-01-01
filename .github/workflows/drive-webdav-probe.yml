@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Drive WebDAV diagnostic only
+on:
+  push:
+    branches: [diagnostic/drive-webdav-kio]
+    paths:
+      - '.github/workflows/drive-webdav-probe.yml'
+      - 'diagnostics/drive-webdav-probe/**'
+permissions:
+  contents: read
+jobs:
+  installed-fixture-kio:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact branch commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install disposable runner test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder dbus-x11 kio6 kde-cli-tools dolphin libkf6kio-dev qt6-base-dev cmake g++
+          dpkg-query -W flatpak flatpak-builder kio6 kde-cli-tools dolphin libkf6kio-dev qt6-base-dev
+      - name: Installed Flatpak and authenticated host KIO diagnostic
+        run: dbus-run-session -- bash diagnostics/drive-webdav-probe/run.sh
