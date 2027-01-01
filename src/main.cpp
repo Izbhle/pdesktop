@@ -743,6 +743,7 @@ public:
         timer_.setInterval(200);
         connect(&timer_,&QTimer::timeout,this,[this]{tick();});
         timer_.start();
+        QTimer::singleShot(10000,this,[this]{if(stage_<4)std::fprintf(stderr,"Tray fixture startup stage=%d mail-ready=%d calendar-ready=%d busy=%d.\n",stage_,manager_.trayReady(Service::Mail),manager_.trayReady(Service::Calendar),busy_);});
         QTimer::singleShot(90000,this,[this]{fail();});
     }
 private:
@@ -800,6 +801,13 @@ private:
         switch(stage_) {
         case 0:
             if(!manager_.trayReady(mail)||!manager_.trayReady(calendar))return;
+            {
+                QDBusInterface watcher(QStringLiteral("org.kde.StatusNotifierWatcher"),QStringLiteral("/StatusNotifierWatcher"),
+                                       QStringLiteral("org.kde.StatusNotifierWatcher"));
+                watcher.setTimeout(1000);
+                QDBusReply<bool> verified=watcher.call(QStringLiteral("FixtureVerified"));
+                if(!verified.isValid()||!verified.value())return;
+            }
             probe(mail,true,[this,mail]{
                 pages_[0]=manager_.page(mail);pids_[0]=pages_[0]->renderProcessPid();
                 histories_[0]=pages_[0]->history()->count();advance();
