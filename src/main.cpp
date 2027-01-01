@@ -71,29 +71,36 @@ private:
 // This reads local process metadata only; no URLs, credentials or profile data.
 bool rendererSandboxed(qint64 pid)
 {
-    if (pid <= 0)
+    if (pid <= 0) {
+        std::fputs("Renderer sandbox evidence: no renderer PID.\n", stderr);
         return false;
+    }
     const QString proc = QStringLiteral("/proc/%1/").arg(pid);
     QFile status(proc + QStringLiteral("status"));
-    if (!status.open(QIODevice::ReadOnly))
-        return false;
-    const QByteArray fields = status.readAll();
+    const bool statusReadable = status.open(QIODevice::ReadOnly);
+    const QByteArray fields = statusReadable ? status.readAll() : QByteArray();
     QFile cmdline(proc + QStringLiteral("cmdline"));
-    if (!cmdline.open(QIODevice::ReadOnly)
-        || !cmdline.readAll().split('\0').contains("--type=renderer"))
-        return false;
+    const bool cmdlineReadable = cmdline.open(QIODevice::ReadOnly);
+    const bool renderer = cmdlineReadable && cmdline.readAll().split('\0').contains("--type=renderer");
     QFile browser(QStringLiteral("/proc/self/status"));
-    if (!browser.open(QIODevice::ReadOnly))
-        return false;
+    const bool browserReadable = browser.open(QIODevice::ReadOnly);
     const auto depth = [](const QByteArray &data) {
         const auto match = QRegularExpression(QStringLiteral("^NSpid:\\s+([^\\n]+)$"),
             QRegularExpression::MultilineOption).match(QString::fromLatin1(data));
         return match.hasMatch() ? match.captured(1).simplified().split(QLatin1Char(' ')).size() : 0;
     };
-    const auto browserDepth = depth(browser.readAll());
-    return fields.contains("Seccomp:\t2\n")
-        && fields.contains("NoNewPrivs:\t1\n")
-        && browserDepth > 0 && depth(fields) > browserDepth;
+    const auto browserDepth = depth(browserReadable ? browser.readAll() : QByteArray());
+    const auto rendererDepth = depth(fields);
+    const bool seccomp = fields.contains("Seccomp:\t2\n");
+    const bool noNewPrivs = fields.contains("NoNewPrivs:\t1\n");
+    // Restricted evidence only; never output raw proc status/command line.
+    std::fprintf(stderr,
+                 "Renderer sandbox evidence: pid=%lld status=%d cmdline=%d renderer=%d seccomp=%d no-new-privs=%d browser-depth=%lld renderer-depth=%lld\n",
+                 static_cast<long long>(pid), statusReadable, cmdlineReadable, renderer,
+                 seccomp, noNewPrivs, static_cast<long long>(browserDepth),
+                 static_cast<long long>(rendererDepth));
+    return renderer && seccomp && noNewPrivs
+        && browserDepth > 0 && rendererDepth > browserDepth;
 }
 
 int run(QApplication &app, Mode mode, const QString &nonce)

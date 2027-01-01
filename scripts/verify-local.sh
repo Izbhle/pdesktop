@@ -14,7 +14,27 @@ flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flath
 flatpak remote-info --user flathub org.kde.Platform//6.12
 flatpak remote-info --user flathub org.kde.Sdk//6.12
 flatpak-builder --user --install --install-deps-from=flathub --force-clean "$tmp/build" "$app.json"
-flatpak info --user --show-permissions "$app"
+# The runtime contributes four narrow defaults; compare the installed metadata
+# exactly rather than assuming manifest finish-args describe the entire sandbox.
+actual_permissions="$(flatpak info --user --show-permissions "$app")"
+printf '%s\n' "$actual_permissions"
+expected_permissions="$(cat <<'EOF'
+[Context]
+shared=network;
+sockets=wayland;
+devices=dri;
+filesystems=xdg-config/kdeglobals:ro;
+
+[Session Bus Policy]
+com.canonical.AppMenu.Registrar=talk
+org.kde.kconfig.notify=talk
+org.kde.KGlobalSettings=talk
+EOF
+)"
+if [[ "$actual_permissions" != "$expected_permissions" ]]; then
+  printf '%s\n' 'Unexpected installed Flatpak permissions; review runtime and manifest before testing.' >&2
+  exit 1
+fi
 weston --backend=headless-backend.so --socket=pdesktop-ci --idle-time=0 --log="$tmp/weston.log" &
 weston_pid=$!
 export WAYLAND_DISPLAY=pdesktop-ci
