@@ -31,10 +31,10 @@ private:
         QString uniqueName;
         std::array<QAction*,4> actions{};
     };
-    static size_t index(Service s){return s==Service::Mail?0:1;}
+    static size_t index(Service s){return pdesktop::serviceIndex(s);}
     void create(Service service);
     void destroy(Entry &entry);
-    std::array<Entry,2> entries_{};
+    std::array<Entry,pdesktop::services.size()> entries_{};
     Handler handler_;
     std::function<void()> changed_;
     QTimer timer_;

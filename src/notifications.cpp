@@ -41,7 +41,7 @@ size_t NotificationPresenter::count(Service service)const {
 void NotificationPresenter::present(std::unique_ptr<QWebEngineNotification> notice) {
     if(!notice) return;
     const auto service=origin_(notice->origin());
-    if(!listening_||!service||!active_(*service)) {notice->close();return;}
+    if(!listening_||!service||!pdesktop::allowsNotifications(*service)||!active_(*service)) {notice->close();return;}
     // Chromium supplies same-origin/tag matching; never export the tag.
     for(auto it=entries_.begin();it!=entries_.end();){
         if(it->second.service==*service && !notice->tag().isEmpty() && notice->matches(it->second.notice.get())) {

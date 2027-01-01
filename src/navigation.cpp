@@ -4,9 +4,10 @@
 
 namespace pdesktop {
 namespace {
-constexpr std::array<ServiceDefinition, 2> registry{{
+constexpr std::array<ServiceDefinition, services.size()> registry{{
     {Service::Mail, "Mail", "mail.proton.me", "local"},
-    {Service::Calendar, "Calendar", "calendar.proton.me", "calendar"}
+    {Service::Calendar, "Calendar", "calendar.proton.me", "calendar"},
+    {Service::Lumo, "Lumo", "lumo.proton.me", "lumo"}
 }};
 bool validOrigin(const QUrl &url, bool fixture)
 {
@@ -18,7 +19,7 @@ bool validOrigin(const QUrl &url, bool fixture)
 }
 const ServiceDefinition &definition(Service service)
 {
-    return registry[service == Service::Mail ? 0 : 1];
+    return registry.at(serviceIndex(service));
 }
 QUrl home(Service service, bool fixture)
 {
@@ -44,11 +45,17 @@ Route classify(Service source, const QUrl &url, bool fixture, bool mainFrame, bo
             return Route::Stay;
         if (!userDirected)
             return Route::Block;
-        return entry.service == Service::Mail ? Route::Mail : Route::Calendar;
+        switch(entry.service){
+        case Service::Mail:return Route::Mail;
+        case Service::Calendar:return Route::Calendar;
+        case Service::Lumo:return Route::Lumo;
+        }
     }
     return Route::Block;
 }
-Service target(Route route) { return route == Route::Calendar ? Service::Calendar : Service::Mail; }
+Service target(Route route) {
+    switch(route){case Route::Mail:return Service::Mail;case Route::Calendar:return Service::Calendar;case Route::Lumo:return Service::Lumo;default: qFatal("Route has no service target");}
+}
 std::optional<Service> supportedOrigin(const QUrl &url,bool fixture)
 {
     if(!validOrigin(url,fixture))return std::nullopt;
@@ -59,7 +66,6 @@ std::optional<Service> supportedOrigin(const QUrl &url,bool fixture)
 }
 bool allowedFixtureNavigation(const QUrl &url)
 {
-    return validOrigin(url, true)
-        && (url.host() == QStringLiteral("local") || url.host() == QStringLiteral("calendar"));
+    return supportedOrigin(url,true).has_value();
 }
 }

@@ -17,6 +17,8 @@ private slots:
         row("account","https://account.proton.me/login",Route::Stay);
         row("explicit HTTPS port","https://mail.proton.me:443/",Route::Stay);
         row("calendar","https://calendar.proton.me/deep?q=1#x",Route::Calendar);
+        row("lumo","https://lumo.proton.me/chat?q=1#x",Route::Lumo);
+        row("Lumo lookalike","https://lumo.proton.me.evil.invalid/",Route::Block);
         row("suffix spoof","https://mail.proton.me.evil.invalid/",Route::Block);
         row("prefix spoof","https://evil-mail.proton.me/",Route::Block);
         row("lookalike","https://calendar.proton.me./",Route::Block);
@@ -58,6 +60,23 @@ private slots:
         QVERIFY(!pdesktop::supportedOrigin(QUrl("pdesktop-fixture://local/index"),false));
         QVERIFY(!pdesktop::supportedOrigin(QUrl("https://mail.proton.me/"),true));
         QCOMPARE(pdesktop::supportedOrigin(QUrl("pdesktop-fixture://local/index"),true).value(),Service::Mail);
+    }
+    void lumoSeparation()
+    {
+        const QUrl lumo("https://lumo.proton.me/chat?q=1#x");
+        QCOMPARE(pdesktop::classify(Service::Calendar,lumo,false,true,true),Route::Lumo);
+        QCOMPARE(pdesktop::classify(Service::Mail,lumo,false,true,false),Route::Block);
+        QCOMPARE(pdesktop::classify(Service::Mail,lumo,false,false,true),Route::Stay);
+        QCOMPARE(pdesktop::classify(Service::Lumo,QUrl("https://mail.proton.me/"),false,true,true),Route::Mail);
+        QCOMPARE(pdesktop::classify(Service::Lumo,QUrl("https://calendar.proton.me/"),false,true,true),Route::Calendar);
+        QCOMPARE(pdesktop::classify(Service::Lumo,QUrl("https://account.proton.me/login"),false,true,true),Route::Stay);
+        QCOMPARE(pdesktop::supportedOrigin(lumo,false).value(),Service::Lumo);
+        QVERIFY(!pdesktop::hasTray(Service::Lumo));
+        QVERIFY(!pdesktop::allowsNotifications(Service::Lumo));
+        QVERIFY(pdesktop::serviceIndex(Service::Lumo)!=pdesktop::serviceIndex(Service::Mail));
+        const auto local=pdesktop::home(Service::Lumo,true);
+        QCOMPARE(pdesktop::classify(Service::Mail,local,true,true,true),Route::Lumo);
+        QVERIFY(!pdesktop::supportedOrigin(local,false));
     }
     void fixtureIsolation()
     {
