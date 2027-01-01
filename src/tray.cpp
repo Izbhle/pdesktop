@@ -10,6 +10,7 @@
 #include <QPixmap>
 #include <QSet>
 #include <cstdio>
+#include <algorithm>
 
 namespace {
 const QString watcher=QStringLiteral("org.kde.StatusNotifierWatcher");
@@ -19,6 +20,17 @@ QString connectionName(unsigned index) {
     // org.kde.StatusNotifierItem-*). If this changes, fail visible/safe.
     return QStringLiteral("org.kde.StatusNotifierItem-%1-%2")
         .arg(QCoreApplication::applicationPid()).arg(index);
+}
+QSet<QString> ownTrayConnections(unsigned upperBound) {
+    QSet<QString> names;
+    // QDBusConnection's named handles are process-local. Reading a handle
+    // does not connect or enumerate other applications on the session bus.
+    for(unsigned i=1;i<=upperBound;++i) {
+        const QDBusConnection connection(connectionName(i));
+        if(connection.isConnected()&&!connection.baseService().isEmpty())
+            names.insert(connection.baseService());
+    }
+    return names;
 }
 QIcon iconFor(pdesktop::Service service) {
     QPixmap pix(48,48); pix.fill(Qt::transparent);
@@ -71,6 +83,8 @@ void TrayController::create(Service service) {
             QTimer::singleShot(0,this,[this,service,action]{handler_(service,action);});
         });
     }
+    const auto bound=std::min(4096u,128u+8u*std::min(++counter_,496u));
+    const auto before=ownTrayConnections(bound);
     entry.icon=new QSystemTrayIcon(iconFor(service),this);
     entry.icon->setToolTip(QStringLiteral("PDesktop %1").arg(label));
     entry.icon->setContextMenu(entry.menu);
@@ -78,18 +92,19 @@ void TrayController::create(Service service) {
         if(reason==QSystemTrayIcon::Trigger || reason==QSystemTrayIcon::DoubleClick) handler_(service,Action::Show);
     });
     entry.icon->show();
-    // Native Qt instances are created in a single sequence here. Verify the
-    // named connection and its actual unique bus name, not merely isVisible().
-    const auto connection=QDBusConnection(connectionName(++counter_));
-    if(connection.isConnected()) entry.uniqueName=connection.baseService();
-    std::fprintf(stderr,"Tray native item created; unique connection observed=%d\n",!entry.uniqueName.isEmpty());
+    // The backend's global ordinal may be advanced by other Qt internals.
+    // Bind only the single new connected process-local handle created by
+    // this specific native icon, then demand watcher registration of it.
+    const auto created=ownTrayConnections(bound)-before;
+    if(created.size()==1) entry.uniqueName=*created.constBegin();
+    std::fprintf(stderr,"Tray native item created; uniquely bound connection=%d\n",!entry.uniqueName.isEmpty());
 }
 void TrayController::refresh() {
     QDBusInterface properties(watcher,QStringLiteral("/StatusNotifierWatcher"),
                              QStringLiteral("org.freedesktop.DBus.Properties"));
     properties.setTimeout(500);
     QDBusReply<QDBusVariant> host=properties.call(QStringLiteral("Get"),watcher,QStringLiteral("IsStatusNotifierHostRegistered"));
-    const bool present=host.isValid() && host.value().variant().toBool() && QSystemTrayIcon::isSystemTrayAvailable();
+    const bool present=host.isValid() && host.value().variant().toBool();
     if(present) for(auto service:{Service::Mail,Service::Calendar}) {
         auto &entry=entries_[index(service)];
         if(entry.started && !entry.icon) create(service);
