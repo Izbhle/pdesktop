@@ -1,44 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "navigation.h"
 #include <QtTest>
-
+using pdesktop::Service;
+using pdesktop::Route;
 class NavigationTest : public QObject {
     Q_OBJECT
 private slots:
     void exactOrigins_data()
     {
         QTest::addColumn<QString>("url");
-        QTest::addColumn<bool>("allowed");
-        QTest::newRow("mail") << QString("https://mail.proton.me/") << true;
-        QTest::newRow("account") << QString("https://account.proton.me/login") << true;
-        QTest::newRow("explicit HTTPS port") << QString("https://mail.proton.me:443/") << true;
-        QTest::newRow("other service") << QString("https://calendar.proton.me/") << false;
-        QTest::newRow("suffix spoof") << QString("https://mail.proton.me.evil.invalid/") << false;
-        QTest::newRow("prefix spoof") << QString("https://evil-mail.proton.me/") << false;
-        QTest::newRow("lookalike") << QString("https://mail.proton.me./") << false;
-        QTest::newRow("userinfo spoof") << QString("https://mail.proton.me@evil.invalid/") << false;
-        QTest::newRow("userinfo target") << QString("https://evil.invalid@mail.proton.me/") << false;
-        QTest::newRow("empty userinfo") << QString("https://@mail.proton.me/") << false;
-        QTest::newRow("wrong port") << QString("https://mail.proton.me:8443/") << false;
-        QTest::newRow("http") << QString("http://mail.proton.me/") << false;
-        QTest::newRow("file") << QString("file:///etc/passwd") << false;
-        QTest::newRow("external protocol") << QString("mailto:test@example.invalid") << false;
-        QTest::newRow("data") << QString("data:text/html,test") << false;
-        QTest::newRow("relative") << QString("//mail.proton.me/") << false;
+        QTest::addColumn<int>("route");
+        auto row=[](const char *name,const char *url, Route route) {
+            QTest::newRow(name) << QString::fromLatin1(url) << int(route);
+        };
+        row("mail","https://mail.proton.me/",Route::Stay);
+        row("account","https://account.proton.me/login",Route::Stay);
+        row("explicit HTTPS port","https://mail.proton.me:443/",Route::Stay);
+        row("calendar","https://calendar.proton.me/deep?q=1#x",Route::Calendar);
+        row("suffix spoof","https://mail.proton.me.evil.invalid/",Route::Block);
+        row("prefix spoof","https://evil-mail.proton.me/",Route::Block);
+        row("lookalike","https://calendar.proton.me./",Route::Block);
+        row("userinfo spoof","https://mail.proton.me@evil.invalid/",Route::Block);
+        row("userinfo target","https://evil.invalid@calendar.proton.me/",Route::Block);
+        row("empty userinfo","https://@mail.proton.me/",Route::Block);
+        row("wrong port","https://calendar.proton.me:8443/",Route::Block);
+        row("http","http://mail.proton.me/",Route::Block);
+        row("file","file:///etc/passwd",Route::Block);
+        row("external protocol","mailto:test@example.invalid",Route::Block);
+        row("data","data:text/html,test",Route::Block);
+        row("relative","//mail.proton.me/",Route::Block);
+        row("unsupported service","https://pass.proton.me/",Route::Block);
+        row("malformed","https://[invalid/",Route::Block);
     }
     void exactOrigins()
     {
-        QFETCH(QString, url);
-        QFETCH(bool, allowed);
-        QCOMPARE(pdesktop::allowedMailNavigation(QUrl(url)), allowed);
+        QFETCH(QString,url); QFETCH(int,route);
+        QCOMPARE(int(pdesktop::classify(Service::Mail,QUrl(url),false,true,true)),route);
+    }
+    void directionsAndFrames()
+    {
+        const QUrl mail("https://mail.proton.me/deep?q=1#x");
+        const QUrl cal("https://calendar.proton.me/");
+        QCOMPARE(pdesktop::classify(Service::Calendar,mail,false,true,true),Route::Mail);
+        QCOMPARE(pdesktop::classify(Service::Calendar,cal,false,true,true),Route::Stay);
+        QCOMPARE(pdesktop::classify(Service::Mail,cal,false,true,false),Route::Block);
+        QCOMPARE(pdesktop::classify(Service::Mail,cal,false,false,true),Route::Stay);
+        QCOMPARE(pdesktop::classify(Service::Calendar,QUrl("https://account.proton.me/login"),false,true,true),Route::Stay);
     }
     void fixtureIsolation()
     {
-        const QUrl fixture("pdesktop-fixture://local/index");
-        QVERIFY(pdesktop::allowedFixtureNavigation(fixture));
-        QVERIFY(!pdesktop::allowedMailNavigation(fixture));
+        const auto mail=pdesktop::home(Service::Mail,true), cal=pdesktop::home(Service::Calendar,true);
+        QVERIFY(pdesktop::allowedFixtureNavigation(mail));
+        QVERIFY(pdesktop::allowedFixtureNavigation(cal));
+        QCOMPARE(pdesktop::classify(Service::Mail,cal,true,true,true),Route::Calendar);
+        QCOMPARE(pdesktop::classify(Service::Calendar,mail,true,true,true),Route::Mail);
+        QCOMPARE(pdesktop::classify(Service::Mail,cal,true,false,true),Route::Stay);
+        QCOMPARE(pdesktop::classify(Service::Mail,cal,true,true,false),Route::Block);
+        QCOMPARE(pdesktop::classify(Service::Mail,mail,false,true,true),Route::Block);
         QVERIFY(!pdesktop::allowedFixtureNavigation(QUrl("https://mail.proton.me/")));
-        QVERIFY(!pdesktop::allowedFixtureNavigation(QUrl("pdesktop-fixture://other/index")));
+        QVERIFY(!pdesktop::allowedFixtureNavigation(QUrl("pdesktop-fixture://local.evil/index")));
     }
 };
 QTEST_GUILESS_MAIN(NavigationTest)
