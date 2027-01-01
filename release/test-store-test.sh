@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Future secret-free verification of the signed tree; no rebuild.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 test "${GITHUB_ACTIONS:-}" = true
 test "${GITHUB_EVENT_NAME:-}" = issue_comment
 python3 - <<'PY'

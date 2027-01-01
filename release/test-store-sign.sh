@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Future signing-only job. Never execute the candidate or expose private data.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 umask 077
 export LC_ALL=C
 test "${GITHUB_ACTIONS:-}" = true

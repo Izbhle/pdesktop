@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Future secret-free exact source build only. Disabled until reviewed activation.
+# Secret-free exact source build only. Requires assessed operational activation.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 test "${GITHUB_ACTIONS:-}" = true
 test "${GITHUB_EVENT_NAME:-}" = issue_comment
 python3 - <<'PY'

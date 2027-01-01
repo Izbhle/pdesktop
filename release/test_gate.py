@@ -31,11 +31,14 @@ class GateTests(unittest.TestCase):
     def assert_source(self):
         source(self.admitted,"a"*40,self.pr,self.review,"identical",self.runs,"0.1.0","c"*40,"c"*40)
     def test_inert_exact_default(self):
-        with self.assertRaisesRegex(Denied,"disabled"): require_enabled(TRUST)
-        self.assertIs(TRUST["enabled"],False)
+        with self.assertRaisesRegex(Denied,"disabled"): require_enabled({**TRUST,"enabled":False})
+        if TRUST["enabled"]:
+            require_enabled(TRUST)
+        else:
+            with self.assertRaises(Denied): require_enabled(TRUST)
         self.assertEqual(TRUST["release_issue_number"],22)
         self.assertEqual(TRUST["release_issue_id"],7438044251)
-        self.assertIs(TRUST["initial_pages_absence_verified"],False)
+        self.assertEqual(TRUST["initial_pages_absence_verified"],TRUST["enabled"])
         self.assertEqual(TRUST["expected_test_url"],"https://izbhle.github.io/pdesktop/")
     def test_valid_synthetic_request_and_source(self):
         self.assert_source()
@@ -75,8 +78,16 @@ class GateTests(unittest.TestCase):
             for forbidden in ("pull_request_target","workflow_dispatch:","push:","pull_request:"):
                 self.assertNotIn(forbidden,text)
             self.assertIn("  issue_comment:\n    types: [created]",text)
-            jobs=re.findall(r"^  ([a-z-]+):\n    if: \$\{\{ false \}\}$",text,re.M)
-            self.assertEqual(jobs,expected)
+            jobs=re.findall(r"^  ([a-z-]+):\n    if: \$\{\{ (.*?) \}\}$",text,re.M)
+            self.assertEqual([name for name,_ in jobs],expected)
+            if TRUST["enabled"]:
+                gate=jobs[0][1]
+                for required in ("github.event.action == 'created'","github.event.repository.id == 1520474093","github.event.issue.number == 22","github.event.issue.id == 7438044251","github.event.issue.pull_request != null","github.event.issue.state == 'closed'","github.event.comment.user.id == 5260595","github.event.sender.id == 5260595","github.event.comment.author_association == 'OWNER'","github.event.comment.created_at == github.event.comment.updated_at","github.ref == 'refs/heads/main'","github.run_attempt == 1"):
+                    self.assertIn(required,gate)
+                self.assertEqual(gate+" && 'pdesktop-test-store-release' || format('pdesktop-nonrelease-{0}', github.run_id)",re.search(r"^  group: \$\{\{ (.*?) \}\}$",text,re.M).group(1))
+                self.assertTrue(all(expr=="success()" for _,expr in jobs[1:]))
+            else:
+                self.assertTrue(all(expr=="false" for _,expr in jobs))
             self.assertIn("cancel-in-progress: false",text)
             self.assertIn("&& 'pdesktop-test-store-release' || format('pdesktop-nonrelease-{0}', github.run_id)",text)
             self.assertIn("github.event.issue.id == 7438044251",text)
@@ -200,6 +211,25 @@ class GateTests(unittest.TestCase):
             (root/"unexpected.txt").unlink()
             config.write_text("[core]\nrepo_version=1\nmode=archive-z2\n[remote \"unknown\"]\nurl=https://example.invalid\n")
             with self.assertRaises(Denied): validate_shape(root,"transfer")
+    def test_release_helper_import_keeps_checkout_clean(self):
+        import subprocess,os,shutil
+        for path in ("test-store-build.sh","test-store-sign.sh","test-store-test.sh"):
+            script=(ROOT/"release"/path).read_text()
+            self.assertLess(script.index("export PYTHONDONTWRITEBYTECODE=1"),script.index("from test_store_gate import require_enabled"))
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copyfile(ROOT/"release"/"test_store_gate.py",Path(tmp)/"test_store_gate.py")
+            subprocess.run(["python3","-c","import test_store_gate"],cwd=tmp,env={**os.environ,"PYTHONDONTWRITEBYTECODE":"1"},check=True)
+            self.assertEqual([p.name for p in Path(tmp).iterdir()],["test_store_gate.py"])
+    def test_no_privileged_pr_context(self):
+        import subprocess,os
+        env={**os.environ,"GITHUB_EVENT_NAME":"pull_request","GITHUB_REF":"refs/pull/22/merge","GITHUB_ACTOR_ID":"5260595","GITHUB_RUN_ATTEMPT":"1","GITHUB_ACTIONS":"true"}
+        for path in ("test_store_admit.py","test_store_tag.py"):
+            p=subprocess.run(["python3",str(ROOT/"release"/path)],cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            self.assertNotEqual(p.returncode,0)
+            self.assertRegex(p.stderr,"disabled|only trusted main|tag-only trusted first attempt")
+        for path in ("test-store-build.sh","test-store-sign.sh","test-store-test.sh"):
+            p=subprocess.run(["bash",str(ROOT/"release"/path)],cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+            self.assertNotEqual(p.returncode,0)
     def test_public_pin_is_all_or_none(self):
         pins=[TRUST.get(k) for k in ("public_certificate","primary_fingerprint","signing_subkey_fingerprint","public_certificate_sha256")]
         self.assertTrue(all(x is None for x in pins) or all(x is not None for x in pins))

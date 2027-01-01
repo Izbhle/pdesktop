@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Draft inert source; no privileged tag execution until assessed activation.
+# First-store-only tag route; requires separate ready registry and Closer handoff.
 name: PDesktop test-store tag only
 run-name: PDesktop test tag request ${{ github.event.comment.id }}
 on:
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   admit:
-    if: ${{ false }}
+    if: ${{ github.event.action == 'created' && github.event.repository.id == 1520474093 && github.event.issue.number == 22 && github.event.issue.id == 7438044251 && github.event.issue.pull_request != null && github.event.issue.state == 'closed' && github.event.comment.user.id == 5260595 && github.event.sender.id == 5260595 && github.event.comment.author_association == 'OWNER' && github.event.comment.created_at == github.event.comment.updated_at && github.ref == 'refs/heads/main' && github.run_attempt == 1 && startsWith(github.event.comment.body, 'PDesktop test tag request v1') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -38,7 +38,7 @@ jobs:
           ADMISSION_RECEIPT: ${{ runner.temp }}/tag-admission.json
         run: python3 release/test_store_admit.py
   create-tag:
-    if: ${{ false }}
+    if: ${{ success() }}
     needs: admit
     runs-on: ubuntu-26.04
     timeout-minutes: 5

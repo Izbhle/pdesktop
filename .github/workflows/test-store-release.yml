@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# INERT SOURCE PREPARATION. Do not remove any literal-false gates without
-# independently assessed activation and scoped owner authorization.
+# First-store-only reviewed source. Do not submit a request before the
+# separately assessed ready registry and Closer handoff.
 name: PDesktop test-store publication
 run-name: PDesktop test publication request ${{ github.event.comment.id }}
 on:
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   admit:
-    if: ${{ false }}
+    if: ${{ github.event.action == 'created' && github.event.repository.id == 1520474093 && github.event.issue.number == 22 && github.event.issue.id == 7438044251 && github.event.issue.pull_request != null && github.event.issue.state == 'closed' && github.event.comment.user.id == 5260595 && github.event.sender.id == 5260595 && github.event.comment.author_association == 'OWNER' && github.event.comment.created_at == github.event.comment.updated_at && github.ref == 'refs/heads/main' && github.run_attempt == 1 && startsWith(github.event.comment.body, 'PDesktop test publication request v1') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -48,7 +48,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   build:
-    if: ${{ false }}
+    if: ${{ success() }}
     needs: admit
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -80,7 +80,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   sign:
-    if: ${{ false }}
+    if: ${{ success() }}
     needs: [admit, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -127,7 +127,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   test:
-    if: ${{ false }}
+    if: ${{ success() }}
     needs: [admit, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -168,7 +168,7 @@ jobs:
           path: ${{ runner.temp }}/accepted-site
           retention-days: 1
   revalidate:
-    if: ${{ false }}
+    if: ${{ success() }}
     needs: [admit, test]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -197,7 +197,7 @@ jobs:
           python3 release/test_store_admit.py
           cmp "$RUNNER_TEMP/prior-admission/admission.json" "$RUNNER_TEMP/revalidated.json"
   deploy:
-    if: ${{ false }}
+    if: ${{ success() }}
     needs: [admit, test, revalidate]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -212,7 +212,7 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
   live:
-    if: ${{ false }}
+    if: ${{ success() }}
     needs: [admit, test, deploy]
     runs-on: ubuntu-26.04
     timeout-minutes: 10

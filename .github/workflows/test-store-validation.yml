@@ -6,7 +6,7 @@ on:
     branches: [main]
 permissions: {}
 jobs:
-  validate-disabled:
+  validate-source:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -16,7 +16,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Test inert release gate without secrets or network
+      - name: Test exact release gate and disabled-state rejection without secrets or network
         run: |
           for f in release/test-store-*.sh; do bash -n "$f"; done
           python3 -m unittest discover -s release -p 'test_gate.py' -v
