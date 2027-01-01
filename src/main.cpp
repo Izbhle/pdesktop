@@ -975,12 +975,35 @@ private:
             });break;
         case 26:
             if(manager_.window(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
-            execute(calendar,QStringLiteral("document.body.dataset.geo='pending';navigator.geolocation.getCurrentPosition(()=>document.body.dataset.geo='unexpected',()=>document.body.dataset.geo='denied');true"));break;
+            manager_.open(mail);advance();break;
         case 27:
-            probe(calendar,QStringLiteral("document.body.dataset.geo==='denied'"),[this]{advance();});break;
-        case 28:
-            execute(calendar,send(QStringLiteral("quitNotice"),QStringLiteral("quit-tag")));break;
+            probe(mail,QStringLiteral("document.querySelector('#fixture')!==null"),[this,mail]{
+                if(!consent(mail,true))return;
+                advance();
+            });break;
+        case 28:execute(mail,request);break;
         case 29:
+            probe(mail,granted,[this]{advance();});break;
+        case 30:execute(mail,send(QStringLiteral("independentStop"),QStringLiteral("independent-stop-tag")));break;
+        case 31:
+            if(manager_.noticeCount(mail)!=1||!manager_.mailDot())return;
+            manager_.stop(mail);advance();break;
+        case 32:
+            if(manager_.window(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
+            if(!control(QStringLiteral("FixtureAction"),{QStringLiteral("Mail"),QStringLiteral("open"),true}))return;
+            busy_=true;QTimer::singleShot(400,this,[this,mail]{
+                if(manager_.window(mail)){fail();return;}
+                std::puts("Stop with outstanding notice withdrew it; stale action did not reopen service.");
+                advance();
+            });break;
+        case 33:
+            if(manager_.window(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
+            execute(calendar,QStringLiteral("document.body.dataset.geo='pending';navigator.geolocation.getCurrentPosition(()=>document.body.dataset.geo='unexpected',()=>document.body.dataset.geo='denied');true"));break;
+        case 34:
+            probe(calendar,QStringLiteral("document.body.dataset.geo==='denied'"),[this]{advance();});break;
+        case 35:
+            execute(calendar,send(QStringLiteral("quitNotice"),QStringLiteral("quit-tag")));break;
+        case 36:
             if(manager_.noticeCount(calendar)!=1||manager_.mailDot())return;
             std::puts("Notification fixture passed: actual secure web permission/request/notification, generic portal presentation, replacement, independent notices, untrusted/stale action block, restoration/indicator, dismissal, web close, revoke, denied wrong origin/other type, presenter failure, renderer-loss invalidation, stop and quit cleanup.");
             manager_.quit();break;
