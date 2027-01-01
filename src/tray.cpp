@@ -61,10 +61,11 @@ void TrayController::destroy(Entry &entry) {
     if(entry.icon){entry.icon->hide();delete entry.icon;entry.icon=nullptr;}
     delete entry.menu;entry.menu=nullptr;entry.uniqueName.clear();entry.ready=false;entry.actions.fill(nullptr);
 }
-void TrayController::start(Service service){entries_[index(service)].started=true;refresh();}
-void TrayController::stop(Service service){auto &entry=entries_[index(service)];entry.started=false;destroy(entry);}
-bool TrayController::ready(Service service)const{return entries_[index(service)].ready;}
+void TrayController::start(Service service){if(!pdesktop::hasTray(service))return;entries_[index(service)].started=true;refresh();}
+void TrayController::stop(Service service){if(!pdesktop::hasTray(service))return;auto &entry=entries_[index(service)];entry.started=false;destroy(entry);}
+bool TrayController::ready(Service service)const{return pdesktop::hasTray(service)&&entries_[index(service)].ready;}
 bool TrayController::invoke(Service service,Action action){
+    if(!pdesktop::hasTray(service))return false;
     auto *item=entries_[index(service)].actions[static_cast<size_t>(action)];
     if(!item) return false;
     item->trigger();return true;

@@ -9,3 +9,5 @@
 - Keeps Mail and Calendar running independently in the tray when available. Restore, hide or stop each service, or quit the suite; losing the tray restores reachable windows. Launching again restores the existing suite rather than opening a competing profile.
 
 - Adds explicitly enabled, private Mail and Calendar desktop notifications. Notices contain generic service labels only and can restore or dismiss the active service. Mail may show a new-notification dot; it is not an unread count.
+
+- Adds Lumo as an independent on-demand window alongside Mail and Calendar. Open it from the Services menu; supported service links preserve the originating window. Closing Lumo stops its page rather than keeping it in the tray. Real login or chat activity is not part of this development test.

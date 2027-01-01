@@ -28,6 +28,7 @@ class Portal(dbus.service.Object):
         self.fail_next=False
         self.failed=0
         self.invalid=False
+        self.lumo_baseline=None
 
     @dbus.service.method(PROPS,in_signature="ss",out_signature="v")
     def Get(self,interface,prop):
@@ -99,6 +100,19 @@ class Portal(dbus.service.Object):
     def FixtureFailNext(self):
         self.fail_next=True
         return True
+
+    @dbus.service.method(IFACE,in_signature="",out_signature="b")
+    def FixtureLumoBegin(self):
+        if self.active or self.invalid:
+            return False
+        self.lumo_baseline=len(self.history)
+        return True
+
+    @dbus.service.method(IFACE,in_signature="",out_signature="b")
+    def FixtureLumoCheck(self):
+        result=self.lumo_baseline is not None and len(self.history)==self.lumo_baseline and not self.active and not self.invalid
+        if result: print("Fixture portal verified no Lumo notification delivery.",flush=True)
+        return result
 
     @dbus.service.method(IFACE,in_signature="",out_signature="b")
     def FixtureFailureObserved(self):

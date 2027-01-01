@@ -7,7 +7,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
 app=io.github.izbhle.pdesktop.Dev
 tmp="$(mktemp -d)"
-trap 'for pid in ${weston_pid:-} ${watcher_pid:-} ${tray_pid:-} ${portal_pid:-}; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
+trap 'for pid in ${weston_pid:-} ${watcher_pid:-} ${tray_pid:-} ${portal_pid:-} ${lumo_pid:-}; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
 export XDG_RUNTIME_DIR="$tmp/runtime"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -100,3 +100,24 @@ grep -q 'Notification fixture passed:' "$tmp/notification.log"
 grep -q 'same-tag replacement and independent services' "$tmp/portal.log"
 grep -q 'final withdrawal and no active notices' "$tmp/portal.log"
 if grep -q 'PRIVATE_MARKER_NOT_FOR_NATIVE\|unexpected payload' "$tmp/portal.log" "$tmp/notification.log"; then exit 1; fi
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-lumo >"$tmp/lumo-fixture.log" 2>&1 &
+lumo_pid=$!
+for _ in $(seq 1 300); do
+  grep -q 'awaiting second launcher activation' "$tmp/lumo-fixture.log" && break
+  kill -0 "$lumo_pid" 2>/dev/null || break
+  sleep .2
+done
+if ! grep -q 'awaiting second launcher activation' "$tmp/lumo-fixture.log"; then
+  cat "$tmp/lumo-fixture.log" "$tmp/portal.log"
+  exit 1
+fi
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-lumo-activate
+if ! wait "$lumo_pid"; then
+  cat "$tmp/lumo-fixture.log" "$tmp/portal.log"
+  exit 1
+fi
+lumo_pid=
+cat "$tmp/lumo-fixture.log"
+grep -q 'Three-service fixture passed:' "$tmp/lumo-fixture.log"
+grep -q 'Fixture portal verified no Lumo notification delivery' "$tmp/portal.log"
+flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-lumo

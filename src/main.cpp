@@ -49,7 +49,7 @@ namespace {
 using pdesktop::Service;
 using pdesktop::Route;
 const QUrl fixtureUrl = pdesktop::home(Service::Mail, true);
-enum class Mode { Normal, FixtureWrite, FixtureRead, FixtureIsolated, FixtureRouter, FixtureTray, FixtureNoTray, FixtureActivate, FixtureNotifications, MailSmoke, CalendarSmoke };
+enum class Mode { Normal, FixtureWrite, FixtureRead, FixtureIsolated, FixtureRouter, FixtureTray, FixtureNoTray, FixtureActivate, FixtureNotifications, FixtureLumo, FixtureLumoActivate, MailSmoke, CalendarSmoke, LumoSmoke };
 
 class FixtureHandler final : public QWebEngineUrlSchemeHandler {
 public:
@@ -92,6 +92,11 @@ public:
                         "<a id=popup target='_blank' href='pdesktop-fixture://" + other
                         + "/popup?item=2#anchor'>popup</a> "
                         "<a id=samePopup target='_blank' href='/same-popup'>same popup</a> "
+                        "<a id=lumo href='pdesktop-fixture://lumo/chat?item=3#draft'>Lumo</a> "
+                        "<a id=lumoPopup target='_blank' href='pdesktop-fixture://lumo/chat?item=4#draft'>Lumo popup</a> "
+                        "<a id=mailLink href='pdesktop-fixture://local/from-lumo?q=1#draft'>Mail</a> "
+                        "<a id=calendarPopup target='_blank' href='pdesktop-fixture://calendar/from-lumo?q=2#draft'>Calendar popup</a> "
+                        "<input id=draft aria-label='Fixture draft'> "
                         "<a id=unknown href='https://example.invalid/blocked'>unknown</a> "
                         "<a id=unknownPopup target='_blank' href='https://example.invalid/blocked'>unknown popup</a> "
                         "<script>addEventListener('message',e=>{const f=document.querySelector('#frame');"
@@ -120,13 +125,20 @@ public:
             const auto route = pdesktop::classify(service_, request.requestedUrl(), fixture_, true, request.isUserInitiated());
             // Only explicit user-directed supported cross-service requests are
             // relayed; no account or unknown popup is opened or passed to a browser.
-            if (request.isUserInitiated() && (route == Route::Mail || route == Route::Calendar))
+            if (request.isUserInitiated() && pdesktop::routesToService(route))
                 relay_(pdesktop::target(route), request.requestedUrl());
             else
                 ++rejectedMainFrames_;
         });
     }
     int rejectedMainFrames() const { return rejectedMainFrames_; }
+    void requestNativeClose(std::function<void()> rejected) {
+        closeRejected_=std::move(rejected);
+        triggerAction(QWebEnginePage::RequestClose);
+    }
+    void clearCloseRequest(){closeRejected_={};}
+    void setFixtureConfirm(bool accept){if(fixture_)fixtureConfirm_=accept;}
+    int fixtureConfirms() const{return fixtureConfirms_;}
 protected:
     bool acceptNavigationRequest(const QUrl &url, NavigationType kind, bool mainFrame) override
     {
@@ -136,12 +148,22 @@ protected:
             return true;
         if (mainFrame) {
             ++rejectedMainFrames_;
-            if (route == Route::Mail || route == Route::Calendar)
+            if (pdesktop::routesToService(route))
                 relay_(pdesktop::target(route), url);
         }
         return false;
     }
     QWebEnginePage *createWindow(WebWindowType) override { return nullptr; }
+    bool javaScriptConfirm(const QUrl &origin,const QString &message) override {
+        const bool accepted=fixture_&&fixtureConfirm_.has_value()
+            ? (++fixtureConfirms_,*fixtureConfirm_)
+            : QWebEnginePage::javaScriptConfirm(origin,message);
+        if(!accepted && closeRejected_) {
+            auto callback=std::move(closeRejected_);
+            callback();
+        }
+        return accepted;
+    }
     void javaScriptConsoleMessage(JavaScriptConsoleMessageLevel, const QString &, int,
                                   const QString &) override {}
 private:
@@ -150,6 +172,9 @@ private:
     bool permissionFixture_;
     Relay relay_;
     int rejectedMainFrames_ = 0;
+    int fixtureConfirms_=0;
+    std::optional<bool> fixtureConfirm_;
+    std::function<void()> closeRejected_;
 };
 
 class ServiceWindow final : public QMainWindow {
@@ -209,10 +234,10 @@ public:
         auto *v = view(service);
         return v ? static_cast<RestrictedPage *>(v->page()) : nullptr;
     }
-    int count() const { return (windows_[0] ? 1 : 0) + (windows_[1] ? 1 : 0); }
+    int count() const {int n=0;for(auto service:pdesktop::services)if(window(service))++n;return n;}
     bool notificationActive(Service service) const {
         auto *p=page(service);
-        return presenter_ && p && p->renderProcessPid()>0 && consent_[index(service)]
+        return pdesktop::allowsNotifications(service) && presenter_ && p && p->renderProcessPid()>0 && consent_[index(service)]
             && pdesktop::supportedOrigin(p->url(),fixture_)==service;
     }
     bool mailDot() const { return tray_&&tray_->mailDot(); }
@@ -224,6 +249,7 @@ public:
         return action->isChecked()==enabled;
     }
     void consent(Service service,bool enabled) {
+        if(!pdesktop::allowsNotifications(service))return;
         auto *w=window(service);
         if(enabled && (!presenter_||!w||!w->isVisible()||!page(service)
             || page(service)->renderProcessPid()<=0 || pdesktop::supportedOrigin(page(service)->url(),fixture_)!=service)) enabled=false;
@@ -246,17 +272,17 @@ public:
     void restore() {
         ++activations_;
         if(count()==0) { open(Service::Mail); return; }
-        for(auto service:{Service::Mail,Service::Calendar}) if(window(service)) open(service);
+        for(auto service:pdesktop::services) if(window(service)) open(service);
     }
     int activations() const { return activations_; }
     void hide(Service service) {
-        if(auto *p=page(service);p && trayReady(service)) {
+        if(auto *p=page(service);pdesktop::hasTray(service) && p && trayReady(service)) {
             p->setLifecycleState(QWebEnginePage::LifecycleState::Active);
             window(service)->hide();
         }
     }
     void ensureReachable() {
-        for(auto service:{Service::Mail,Service::Calendar})
+        for(auto service:pdesktop::services)
             if(window(service) && !window(service)->isVisible() && !trayReady(service)) open(service);
     }
     void stop(Service service) {
@@ -267,8 +293,12 @@ public:
         }
     }
     void quit() {
+        if(page(Service::Lumo)&&page(Service::Lumo)->renderProcessPid()>0&&!lumoCloseApproved_) {
+            requestLumoClose(true);
+            return;
+        }
         quitting_=true;
-        for(auto service:{Service::Mail,Service::Calendar}) stop(service);
+        for(auto service:pdesktop::services) stop(service);
         app_.exit(0);
     }
     RestrictedPage *open(Service service, const QUrl &url = {})
@@ -288,11 +318,15 @@ public:
                 app_.exit(11);
                 return false; // orderly test teardown before deleting page
             }
+            if(service==Service::Lumo && !lumoCloseApproved_ && page(service) && page(service)->renderProcessPid()>0) {
+                requestLumoClose(false);
+                return false;
+            }
             if(tray_ && !stopping_[index(service)] && !quitting_ && trayReady(service)) {
                 hide(service);
                 return false;
             }
-            if(presenter_)consent(service,false);
+            if(presenter_&&pdesktop::allowsNotifications(service))consent(service,false);
             consentActions_[index(service)].clear();
             if(tray_) tray_->stop(service);
             auto &current = windows_[index(service)];
@@ -312,6 +346,7 @@ public:
         window->setAttribute(Qt::WA_DeleteOnClose);
         const auto label = QString::fromLatin1(pdesktop::definition(service).label);
         window->setWindowTitle(QStringLiteral("PDesktop %1 (development)").arg(label));
+        if(service==Service::Lumo)window->setWindowIcon(QIcon(QStringLiteral(":/assets/io.github.izbhle.pdesktop.Dev.lumo.svg")));
         auto *v = new QWebEngineView(window);
         auto *p = new RestrictedPage(&profile_, service, fixture_,fixture_&&presenter_,
             [this, service](Service target, const QUrl &destination) {
@@ -326,11 +361,11 @@ public:
         window->setCentralWidget(v);
         if (!singleSmoke_) {
             auto *menu = window->menuBar()->addMenu(QStringLiteral("Services"));
-            for (auto target : {Service::Mail, Service::Calendar}) {
+            for (auto target : pdesktop::services) {
                 auto *action = menu->addAction(QString::fromLatin1(pdesktop::definition(target).label));
                 connect(action, &QAction::triggered, this, [this, target] { open(target); });
             }
-            if(presenter_) {
+            if(presenter_&&pdesktop::allowsNotifications(service)) {
                 menu->addSeparator();
                 auto *action=menu->addAction(QStringLiteral("Allow private %1 notifications").arg(label));
                 action->setCheckable(true);action->setChecked(false);
@@ -339,14 +374,25 @@ public:
             }
             if(tray_) {
                 menu->addSeparator();
-                auto *hideAction=menu->addAction(QStringLiteral("Hide this service"));
-                connect(hideAction,&QAction::triggered,this,[this,service]{hide(service);});
+                if(pdesktop::hasTray(service)) {
+                    auto *hideAction=menu->addAction(QStringLiteral("Hide this service"));
+                    connect(hideAction,&QAction::triggered,this,[this,service]{hide(service);});
+                }
                 auto *stopAction=menu->addAction(QStringLiteral("Stop this service"));
                 connect(stopAction,&QAction::triggered,this,[this,service]{QTimer::singleShot(0,this,[this,service]{stop(service);});});
                 auto *quitAction=menu->addAction(QStringLiteral("Quit suite"));
                 connect(quitAction,&QAction::triggered,this,[this]{QTimer::singleShot(0,this,[this]{quit();});});
             }
         }
+        if(service==Service::Lumo)connect(p,&QWebEnginePage::windowCloseRequested,p,[this,p] {
+            if(page(Service::Lumo)!=p||!lumoClosePending_)return;
+            const bool quitAfter=lumoQuitAfter_;
+            lumoClosePending_=false;lumoQuitAfter_=false;
+            p->clearCloseRequest();
+            lumoCloseApproved_=true;
+            if(quitAfter)quit();else stop(Service::Lumo);
+            lumoCloseApproved_=false;
+        });
         connect(p, &QWebEnginePage::permissionRequested, p,
                 [this,service,p](QWebEnginePermission permission) {
             const bool exact=permission.permissionType()==QWebEnginePermission::PermissionType::Notifications
@@ -362,7 +408,8 @@ public:
         connect(p, &QWebEnginePage::renderProcessTerminated, this,
                 [this,service,p](QWebEnginePage::RenderProcessTerminationStatus, int) {
             if(page(service)!=p)return;
-            if(presenter_)consent(service,false);
+            if(presenter_&&pdesktop::allowsNotifications(service))consent(service,false);
+            if(service==Service::Lumo){lumoClosePending_=false;lumoQuitAfter_=false;p->clearCloseRequest();}
             if(fixture_&&presenter_&&expectedLoss_[index(service)]) {
                 expectedLoss_[index(service)]=false;
                 observedLoss_[index(service)]=true;
@@ -374,11 +421,23 @@ public:
         });
         window->resize(1050, 750);
         window->show();
-        if(tray_) tray_->start(service);
+        if(tray_&&pdesktop::hasTray(service)) tray_->start(service);
         schedule(service,p,url.isEmpty() ? pdesktop::home(service, fixture_) : url);
         return p;
     }
 private:
+    void requestLumoClose(bool suite) {
+        auto *p=page(Service::Lumo);
+        if(!p||lumoClosePending_)return;
+        lumoClosePending_=true;lumoQuitAfter_=suite;
+        // Queue the browser request out of the native close event; the actual
+        // beforeunload dialog is handled by Qt, not by inspecting inputs.
+        QPointer<RestrictedPage> guard(p);
+        QTimer::singleShot(0,this,[this,guard]{
+            if(!guard||page(Service::Lumo)!=guard||!lumoClosePending_)return;
+            guard->requestNativeClose([this]{lumoClosePending_=false;lumoQuitAfter_=false;});
+        });
+    }
     void schedule(Service service, RestrictedPage *page, const QUrl &destination) {
         const auto epoch = ++epochs_[index(service)];
         QTimer::singleShot(0, page, [this,service,page,destination,epoch] {
@@ -387,22 +446,23 @@ private:
                 page->load(destination);
         });
     }
-    static size_t index(Service service) { return service == Service::Mail ? 0 : 1; }
+    static size_t index(Service service) {return pdesktop::serviceIndex(service);}
     QWebEngineProfile &profile_;
     bool fixture_;
     bool smoke_;
     bool singleSmoke_;
     QApplication &app_;
-    std::array<QPointer<QMainWindow>, 2> windows_{};
-    std::array<unsigned long long, 2> epochs_{};
+    std::array<QPointer<QMainWindow>,pdesktop::services.size()> windows_{};
+    std::array<unsigned long long,pdesktop::services.size()> epochs_{};
     QList<QPointer<QMainWindow>> closing_;
     std::unique_ptr<TrayController> tray_;
     std::unique_ptr<NotificationPresenter> presenter_;
-    std::array<bool,2> consent_{};
-    std::array<bool,2> expectedLoss_{},observedLoss_{};
-    std::array<QPointer<QAction>,2> consentActions_{};
-    std::array<bool,2> stopping_{};
+    std::array<bool,pdesktop::services.size()> consent_{};
+    std::array<bool,pdesktop::services.size()> expectedLoss_{},observedLoss_{};
+    std::array<QPointer<QAction>,pdesktop::services.size()> consentActions_{};
+    std::array<bool,pdesktop::services.size()> stopping_{};
     bool quitting_=false;
+    bool lumoClosePending_=false,lumoQuitAfter_=false,lumoCloseApproved_=false;
     int activations_=0;
 };
 
@@ -1018,19 +1078,201 @@ private:
     QPointer<RestrictedPage> mailPage_;qint64 mailPid_=0;int mailHistory_=0;
 };
 
+class LumoFixture final : public QObject {
+public:
+    LumoFixture(ServiceManager &manager,QApplication &app):manager_(manager),app_(app){
+        timer_.setInterval(200);connect(&timer_,&QTimer::timeout,this,[this]{tick();});timer_.start();
+        QTimer::singleShot(90000,this,[this]{fail();});
+    }
+private:
+    static QUrl url(Service service,const QString &path){return QUrl(QStringLiteral("pdesktop-fixture://%1%2").arg(QString::fromLatin1(pdesktop::definition(service).fixtureHost),path));}
+    void fail(){std::fprintf(stderr,"Lumo fixture failed stage %d.\n",stage_);app_.exit(15);}
+    void advance(){++stage_;busy_=false;}
+    void probe(Service service,const QUrl &expected,const QString &script,std::function<void()> passed){
+        auto *p=manager_.page(service);
+        if(!p||p->isLoading()||p->url()!=expected)return;
+        if(!rendererSandboxed(p)){fail();return;}
+        const auto pid=p->renderProcessPid();
+        busy_=true;QPointer<LumoFixture> self(this);QPointer<RestrictedPage> guard(p);
+        p->runJavaScript(script,[self,guard,pid,passed=std::move(passed)](const QVariant &result){
+            if(!self||!guard)return;
+            if(guard->renderProcessPid()!=pid||!rendererSandboxed(guard)){self->fail();return;}
+            if(!result.toBool()){self->busy_=false;return;}
+            passed();
+        });
+    }
+    QAction *menuAction(Service source,Service target) {
+        auto *w=manager_.window(source);
+        if(!w)return nullptr;
+        const auto label=QString::fromLatin1(pdesktop::definition(target).label);
+        for(auto *a:w->menuBar()->actions())if(a->menu())
+            for(auto *item:a->menu()->actions())if(item->text()==label)return item;
+        return nullptr;
+    }
+    void click(Service service,const QString &id){
+        auto *v=manager_.view(service);auto *p=manager_.page(service);
+        QPointer<LumoFixture> self(this);QPointer<QWebEngineView> guard(v);
+        p->runJavaScript(QStringLiteral("(()=>{const r=document.getElementById('%1').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()").arg(id),
+            [self,guard](const QVariant &result){
+                if(!self||!guard)return;
+                auto point=result.toList();auto *widget=guard->focusProxy();
+                if(point.size()!=2||!widget){self->fail();return;}
+                const QPointF global=guard->mapToGlobal(QPoint(point[0].toInt(),point[1].toInt()));
+                const QPointF local=widget->mapFromGlobal(global.toPoint());
+                QMouseEvent press(QEvent::MouseButtonPress,local,global,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease,local,global,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+                QApplication::sendEvent(widget,&press);QApplication::sendEvent(widget,&release);
+                self->advance();
+            });
+    }
+    bool portal(const QString &method){
+        auto msg=QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.portal.Desktop"),
+            QStringLiteral("/org/freedesktop/portal/desktop"),QStringLiteral("org.freedesktop.portal.Notification"),method);
+        QDBusReply<bool> result=QDBusConnection::sessionBus().call(msg,QDBus::Block,1000);
+        if(!result.isValid()||!result.value()){fail();return false;}return true;
+    }
+    bool twoTrayItems(){
+        QDBusInterface props(QStringLiteral("org.kde.StatusNotifierWatcher"),QStringLiteral("/StatusNotifierWatcher"),
+                             QStringLiteral("org.freedesktop.DBus.Properties"));
+        props.setTimeout(500);
+        QDBusReply<QDBusVariant> list=props.call(QStringLiteral("Get"),QStringLiteral("org.kde.StatusNotifierWatcher"),QStringLiteral("RegisteredStatusNotifierItems"));
+        return list.isValid()&&list.value().variant().toStringList().size()==2;
+    }
+    void capture(Service service){
+        const auto i=pdesktop::serviceIndex(service);pages_[i]=manager_.page(service);
+        histories_[i]=pages_[i]->history()->count();
+    }
+    bool same(Service service,bool history=true){
+        const auto i=pdesktop::serviceIndex(service);auto *p=manager_.page(service);
+        return p&&p==pages_[i]&&(!history||p->history()->count()==histories_[i]);
+    }
+    void tick(){
+        if(busy_)return;
+        const auto mail=Service::Mail,cal=Service::Calendar,lumo=Service::Lumo;
+        const auto root=QStringLiteral("/index"),deep=QStringLiteral("/chat?item=3#draft"),popup=QStringLiteral("/chat?item=4#draft");
+        const auto mark=QStringLiteral("document.querySelector('#fixture')&&(document.querySelector('#draft').value='fixture-draft',true)");
+        const auto retained=QStringLiteral("document.querySelector('#draft').value==='fixture-draft'");
+        switch(stage_){
+        case 0:
+            probe(mail,url(mail,root),mark,[this,mail,cal,lumo]{
+                if(manager_.count()!=1||manager_.window(lumo)||!menuAction(mail,lumo)||!menuAction(mail,cal)){fail();return;}
+                capture(mail);menuAction(mail,cal)->trigger();advance();
+            });break;
+        case 1:
+            if(!manager_.trayReady(mail)||!manager_.trayReady(cal)||!twoTrayItems())return;
+            probe(cal,url(cal,root),mark,[this,mail,cal,lumo]{
+                if(manager_.count()!=2||manager_.window(lumo)||!menuAction(cal,lumo)||!portal(QStringLiteral("FixtureLumoBegin"))){fail();return;}
+                capture(cal);click(mail,QStringLiteral("lumo"));
+            });break;
+        case 2:
+            probe(lumo,url(lumo,deep),mark,[this,lumo]{
+                if(manager_.count()!=3||manager_.trayReady(lumo)||!twoTrayItems()){fail();return;}
+                capture(lumo);advance();
+            });break;
+        case 3:
+            probe(mail,url(mail,root),retained,[this,mail,cal]{
+                if(!same(mail)){fail();return;}
+                click(cal,QStringLiteral("lumoPopup"));
+            });break;
+        case 4:
+            probe(lumo,url(lumo,popup),mark,[this,lumo]{
+                if(!same(lumo,false)||manager_.count()!=3){fail();return;}capture(lumo);advance();
+            });break;
+        case 5:
+            probe(cal,url(cal,root),retained,[this,cal,lumo]{
+                if(!same(cal)){fail();return;}
+                click(lumo,QStringLiteral("mailLink"));
+            });break;
+        case 6:
+            probe(mail,url(mail,QStringLiteral("/from-lumo?q=1#draft")),QStringLiteral("document.querySelector('#fixture')!==null"),[this,mail]{
+                if(!same(mail,false)){fail();return;}advance();
+            });break;
+        case 7:
+            probe(lumo,url(lumo,popup),retained,[this,lumo]{
+                if(!same(lumo)){fail();return;}click(lumo,QStringLiteral("calendarPopup"));
+            });break;
+        case 8:
+            probe(cal,url(cal,QStringLiteral("/from-lumo?q=2#draft")),QStringLiteral("document.querySelector('#fixture')!==null"),[this,cal]{
+                if(!same(cal,false)){fail();return;}advance();
+            });break;
+        case 9:
+            probe(lumo,url(lumo,popup),retained,[this,lumo]{
+                if(!same(lumo)||manager_.count()!=3||manager_.trayReady(lumo)||!twoTrayItems()){fail();return;}
+                rejected_=manager_.page(lumo)->rejectedMainFrames();click(lumo,QStringLiteral("unknown"));
+            });break;
+        case 10:
+            if(manager_.page(lumo)->rejectedMainFrames()<=rejected_)return;
+            probe(lumo,url(lumo,popup),retained,[this,lumo]{
+                rejected_=manager_.page(lumo)->rejectedMainFrames();
+                manager_.page(lumo)->load(QUrl(QStringLiteral("pdesktop-fixture://lumo.evil/index")));advance();
+            });break;
+        case 11:
+            if(manager_.page(lumo)->rejectedMainFrames()<=rejected_)return;
+            probe(lumo,url(lumo,popup),retained,[this,lumo,mail,root]{
+                rejected_=manager_.page(lumo)->rejectedMainFrames();
+                manager_.page(lumo)->load(url(mail,root));advance();
+            });break;
+        case 12:
+            if(manager_.page(lumo)->rejectedMainFrames()<=rejected_)return;
+            probe(lumo,url(lumo,popup),QStringLiteral("document.querySelector('#frame')?.dataset.loaded==='yes'&&document.querySelector('#draft').value==='fixture-draft'"),[this,lumo]{
+                if(!same(lumo)||manager_.count()!=3||manager_.invokeConsent(lumo,true)){fail();return;}
+                manager_.hide(lumo);
+                if(!manager_.window(lumo)->isVisible()){fail();return;}advance();
+            });break;
+        case 13:
+            probe(lumo,url(lumo,popup),QStringLiteral("if(!isSecureContext||typeof Notification==='undefined')false;else{Notification.requestPermission().then(x=>{document.body.dataset.lumoPermission=x;try{const n=new Notification('Lumo fixture must not deliver');n.onshow=()=>document.body.dataset.lumoPermission='unexpected'}catch(e){}});true}"),[this]{advance();});break;
+        case 14:
+            probe(lumo,url(lumo,popup),QStringLiteral("document.body.dataset.lumoPermission==='denied'"),[this,lumo]{
+                if(manager_.noticeCount(lumo)||manager_.mailDot()||!portal(QStringLiteral("FixtureLumoCheck"))||!twoTrayItems()){fail();return;}
+                std::puts("Three-service fixture awaiting second launcher activation.");std::fflush(stdout);advance();
+            });break;
+        case 15:
+            if(manager_.activations()!=1)return;
+            if(manager_.count()!=3||!same(lumo)||!same(mail,false)||!same(cal,false)){fail();return;}
+            probe(lumo,url(lumo,popup),QStringLiteral("window.onbeforeunload=e=>{e.preventDefault();e.returnValue='';};document.querySelector('#draft').value==='fixture-draft'"),[this,lumo]{
+                manager_.page(lumo)->setFixtureConfirm(false);click(lumo,QStringLiteral("draft"));
+            });break;
+        case 16:
+            manager_.window(lumo)->close();advance();break;
+        case 17:
+            if(!manager_.window(lumo)||manager_.page(lumo)->fixtureConfirms()<1)return;
+            probe(lumo,url(lumo,popup),retained,[this,lumo]{
+                if(!same(lumo)||manager_.count()!=3){fail();return;}
+                manager_.page(lumo)->setFixtureConfirm(true);manager_.window(lumo)->close();advance();
+            });break;
+        case 18:
+            if(manager_.window(lumo))return;
+            if(manager_.count()!=2||!same(mail,false)||!same(cal,false)||!twoTrayItems()||!menuAction(cal,lumo)){fail();return;}
+            menuAction(cal,lumo)->trigger();advance();break;
+        case 19:
+            probe(lumo,url(lumo,root),QStringLiteral("document.querySelector('#draft').value===''"),[this,lumo]{
+                if(same(lumo,false)||manager_.count()!=3||manager_.trayReady(lumo)||!twoTrayItems()){fail();return;}
+                std::puts("Three-service fixture passed: native menu lazy open, independent routing/popup reuse and draft/history retention, blocked unknown/unsolicited/frame routing, Lumo notification denied/no tray, repeat activation, genuine beforeunload cancel/confirm and independent fresh reopen.");
+                manager_.quit();
+            });break;
+        }
+    }
+    ServiceManager &manager_;QApplication &app_;QTimer timer_;
+    bool busy_=false;int stage_=0,rejected_=0;
+    std::array<QPointer<RestrictedPage>,pdesktop::services.size()> pages_{};
+    std::array<int,pdesktop::services.size()> histories_{};
+};
+
 int run(QApplication &app, Mode mode, const QString &nonce)
 {
     const bool fixture = mode == Mode::FixtureWrite || mode == Mode::FixtureRead
-        || mode == Mode::FixtureIsolated || mode == Mode::FixtureRouter || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray || mode == Mode::FixtureActivate || mode == Mode::FixtureNotifications;
+        || mode == Mode::FixtureIsolated || mode == Mode::FixtureRouter || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray || mode == Mode::FixtureActivate || mode == Mode::FixtureNotifications || mode == Mode::FixtureLumo || mode==Mode::FixtureLumoActivate;
     const bool smoke = mode != Mode::Normal;
-    const QString profileName = mode==Mode::FixtureNotifications ? QStringLiteral("notification-fixture")
+    const QString profileName = mode==Mode::LumoSmoke ? QStringLiteral("lumo-smoke")
+        : ((mode==Mode::FixtureLumo || mode==Mode::FixtureLumoActivate) ? QStringLiteral("lumo-fixture")
+        : (mode==Mode::FixtureNotifications ? QStringLiteral("notification-fixture")
         : (mode == Mode::FixtureTray || mode == Mode::FixtureActivate) ? QStringLiteral("tray-fixture")
         : (mode == Mode::FixtureNoTray ? QStringLiteral("no-tray-fixture")
         : (mode == Mode::FixtureIsolated ? QStringLiteral("fixture-isolated")
         : (fixture ? QStringLiteral("fixture")
                    : (mode == Mode::CalendarSmoke ? QStringLiteral("calendar-smoke")
-                       : (smoke ? QStringLiteral("mail-smoke") : QStringLiteral("mail"))))));
-    const bool trayEnabled = mode == Mode::Normal || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray || mode == Mode::FixtureNotifications;
+                       : (smoke ? QStringLiteral("mail-smoke") : QStringLiteral("mail"))))))));
+    const bool trayEnabled = mode == Mode::Normal || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray || mode == Mode::FixtureNotifications || mode==Mode::FixtureLumo;
     app.setQuitOnLastWindowClosed(!smoke && !trayEnabled);
     const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     const QString root = appData + QStringLiteral("/profiles/") + profileName;
@@ -1040,7 +1282,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
         return 2;
     }
     std::unique_ptr<Activation> activation;
-    if(mode==Mode::Normal || mode==Mode::FixtureTray || mode==Mode::FixtureActivate) {
+    if(mode==Mode::Normal || mode==Mode::FixtureTray || mode==Mode::FixtureActivate || mode==Mode::FixtureLumo || mode==Mode::FixtureLumoActivate) {
         const auto runtime=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
         const auto socketDir=runtime+QStringLiteral("/app/io.github.izbhle.pdesktop.Dev");
         if(runtime.isEmpty() || !QDir().mkpath(socketDir)) return 12;
@@ -1050,7 +1292,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
             std::puts("Existing suite activation acknowledged.");
             return 0;
         }
-        if(result==Activation::Result::Failed || mode==Mode::FixtureActivate) {
+        if(result==Activation::Result::Failed || mode==Mode::FixtureActivate || mode==Mode::FixtureLumoActivate) {
             std::fputs("Could not activate existing suite exclusively.\n",stderr);
             return 12;
         }
@@ -1077,10 +1319,16 @@ int run(QApplication &app, Mode mode, const QString &nonce)
                      &profile, [](QWebEngineDownloadRequest *request) { request->cancel(); });
     bool acceptingCallbacks = true;
     int generation = 0;
-    ServiceManager manager(profile, fixture, smoke, smoke && mode != Mode::FixtureRouter && !trayEnabled, trayEnabled, mode==Mode::Normal || mode==Mode::FixtureNotifications, app);
+    ServiceManager manager(profile, fixture, smoke, smoke && mode != Mode::FixtureRouter && !trayEnabled, trayEnabled, mode==Mode::Normal || mode==Mode::FixtureNotifications || mode==Mode::FixtureLumo, app);
     if(activation) activation->onRestore([&manager]{manager.restore();});
-    const auto service = mode == Mode::CalendarSmoke ? Service::Calendar : Service::Mail;
+    const auto service = mode==Mode::LumoSmoke?Service::Lumo:(mode == Mode::CalendarSmoke ? Service::Calendar : Service::Mail);
     auto *page = manager.open(service);
+    if(mode==Mode::FixtureLumo) {
+        LumoFixture fixtureTest(manager,app);
+        const int result=app.exec();
+        if(activation)activation->onRestore({});
+        return result;
+    }
     if(mode==Mode::FixtureNotifications) {
         NotificationFixture notifications(manager,app);
         return app.exec();
@@ -1111,7 +1359,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
             }
             if (info.status() != QWebEngineLoadingInfo::LoadSucceededStatus || info.isErrorPage())
                 return;
-            if ((mode == Mode::MailSmoke || mode == Mode::CalendarSmoke)) {
+            if ((mode == Mode::MailSmoke || mode == Mode::CalendarSmoke || mode == Mode::LumoSmoke)) {
                 if (info.errorDomain() != QWebEngineLoadingInfo::HttpStatusCodeDomain
                     || info.errorCode() < 200 || info.errorCode() >= 300
                     || pdesktop::classify(service, info.url(), false, true, false) != Route::Stay) {
@@ -1140,13 +1388,23 @@ int run(QApplication &app, Mode mode, const QString &nonce)
             else if (mode == Mode::FixtureIsolated)
                 script = QStringLiteral("document.querySelector('#fixture') !== null && localStorage.getItem('pdesktop-test') !== '%1'").arg(nonce);
             else {
-                if (pdesktop::classify(service, page->url(), false, true, false) != Route::Stay) {
+                if (pdesktop::classify(service, page->url(), false, true, false) != Route::Stay
+                    || (mode==Mode::LumoSmoke&&pdesktop::supportedOrigin(page->url(),false)!=Service::Lumo)) {
                     app.exit(7);
                     return;
                 }
                 // Identify a rendered, genuine Proton unauthenticated page instead
                 // of accepting any successful HTML, error, or interstitial.
-                script = QStringLiteral(R"JS((() => {
+                if(mode==Mode::LumoSmoke) script=QStringLiteral(R"JS((()=>{
+                    const text=document.body?.innerText||'';
+                    const composer=[...document.querySelectorAll('textarea[placeholder]')].find(e=>{
+                        const r=e.getBoundingClientRect();
+                        return r.width>0&&r.height>0&&!e.disabled&&!e.readOnly&&/ask anything|ask lumo|message lumo/i.test(e.placeholder);
+                    });
+                    const blocked=/unsupported browser|browser (?:is )?not supported|access denied|too many requests|service unavailable|verify you are human|enable javascript|temporarily unavailable/i.test(text);
+                    return location.protocol==='https:'&&location.hostname==='lumo.proton.me'&&/\blumo\b/i.test(document.title)&&/\blumo\b/i.test(text)&&!!composer&&!blocked;
+                })())JS");
+                else script = QStringLiteral(R"JS((() => {
                     const text = document.body?.innerText || '';
                     const title = document.title || '';
                     const identity = /\bproton\s+(?:%1|account)\b/i.test(title);
@@ -1167,7 +1425,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
                     return;
                 }
                 if (!result.toBool()) {
-                    if ((mode == Mode::MailSmoke || mode == Mode::CalendarSmoke)) {
+                    if ((mode == Mode::MailSmoke || mode == Mode::CalendarSmoke || mode == Mode::LumoSmoke)) {
                         poll->start();
                         return;
                     }
@@ -1229,10 +1487,13 @@ int main(int argc, char **argv)
     else if (argc == 2 && QByteArray(argv[1]) == "--fixture-no-tray") mode = Mode::FixtureNoTray;
     else if (argc == 2 && QByteArray(argv[1]) == "--fixture-activate") mode = Mode::FixtureActivate;
     else if (argc == 2 && QByteArray(argv[1]) == "--fixture-notifications") mode = Mode::FixtureNotifications;
+    else if (argc == 2 && QByteArray(argv[1]) == "--fixture-lumo") mode = Mode::FixtureLumo;
+    else if (argc == 2 && QByteArray(argv[1]) == "--fixture-lumo-activate") mode = Mode::FixtureLumoActivate;
+    else if (argc == 2 && QByteArray(argv[1]) == "--smoke-lumo") mode = Mode::LumoSmoke;
     else if (argc == 2 && QByteArray(argv[1]) == "--smoke-mail") mode = Mode::MailSmoke;
     else if (argc == 2 && QByteArray(argv[1]) == "--smoke-calendar") mode = Mode::CalendarSmoke;
     else if (argc != 1) {
-        std::fputs("Usage: pdesktop [--fixture-write NONCE | --fixture-read NONCE | --fixture-isolated NONCE | --fixture-router NONCE | --fixture-tray | --fixture-no-tray | --fixture-activate | --fixture-notifications | --smoke-mail | --smoke-calendar]\n", stderr);
+        std::fputs("Usage: pdesktop [--fixture-write NONCE | --fixture-read NONCE | --fixture-isolated NONCE | --fixture-router NONCE | --fixture-tray | --fixture-no-tray | --fixture-activate | --fixture-notifications | --fixture-lumo | --fixture-lumo-activate | --smoke-mail | --smoke-calendar | --smoke-lumo]\n", stderr);
         return 2;
     }
     if (argc == 3) {
