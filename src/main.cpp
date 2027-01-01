@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "navigation.h"
+#include "activation.h"
+#include "tray.h"
+#include <QDBusInterface>
+#include <QDBusReply>
+#include <QDBusVariant>
 #include <QApplication>
 #include <QBuffer>
 #include <QDir>
@@ -17,6 +22,7 @@
 #include <QWebEngineNewWindowRequest>
 #include <array>
 #include <functional>
+#include <memory>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QTimer>
@@ -38,7 +44,7 @@ namespace {
 using pdesktop::Service;
 using pdesktop::Route;
 const QUrl fixtureUrl = pdesktop::home(Service::Mail, true);
-enum class Mode { Normal, FixtureWrite, FixtureRead, FixtureIsolated, FixtureRouter, MailSmoke, CalendarSmoke };
+enum class Mode { Normal, FixtureWrite, FixtureRead, FixtureIsolated, FixtureRouter, FixtureTray, FixtureNoTray, FixtureActivate, MailSmoke, CalendarSmoke };
 
 class FixtureHandler final : public QWebEngineUrlSchemeHandler {
 public:
@@ -138,9 +144,21 @@ private:
 
 class ServiceManager final : public QObject {
 public:
-    ServiceManager(QWebEngineProfile &profile, bool fixture, bool smoke, bool singleSmoke, QApplication &app)
-        : profile_(profile), fixture_(fixture), smoke_(smoke), singleSmoke_(singleSmoke), app_(app) {}
+    ServiceManager(QWebEngineProfile &profile, bool fixture, bool smoke, bool singleSmoke, bool trayEnabled, QApplication &app)
+        : profile_(profile), fixture_(fixture), smoke_(smoke), singleSmoke_(singleSmoke), app_(app)
+    {
+        if(trayEnabled) tray_=std::make_unique<TrayController>(
+            [this](Service service,TrayController::Action action) {
+                switch(action) {
+                case TrayController::Action::Show: open(service); break;
+                case TrayController::Action::Hide: hide(service); break;
+                case TrayController::Action::Stop: stop(service); break;
+                case TrayController::Action::Quit: quit(); break;
+                }
+            }, [this]{ensureReachable();});
+    }
     ~ServiceManager() override {
+        tray_.reset();
         for (auto &window : windows_) delete window.data();
         for (auto &window : closing_) delete window.data();
     }
@@ -154,6 +172,36 @@ public:
         return v ? static_cast<RestrictedPage *>(v->page()) : nullptr;
     }
     int count() const { return (windows_[0] ? 1 : 0) + (windows_[1] ? 1 : 0); }
+    bool trayReady(Service service) const { return tray_ && tray_->ready(service); }
+    bool invokeTray(Service service,TrayController::Action action) { return tray_ && tray_->invoke(service,action); }
+    void restore() {
+        ++activations_;
+        if(count()==0) { open(Service::Mail); return; }
+        for(auto service:{Service::Mail,Service::Calendar}) if(window(service)) open(service);
+    }
+    int activations() const { return activations_; }
+    void hide(Service service) {
+        if(auto *p=page(service);p && trayReady(service)) {
+            p->setLifecycleState(QWebEnginePage::LifecycleState::Active);
+            window(service)->hide();
+        }
+    }
+    void ensureReachable() {
+        for(auto service:{Service::Mail,Service::Calendar})
+            if(window(service) && !window(service)->isVisible() && !trayReady(service)) open(service);
+    }
+    void stop(Service service) {
+        if(auto *w=window(service)) {
+            stopping_[index(service)]=true;
+            w->close();
+            stopping_[index(service)]=false;
+        }
+    }
+    void quit() {
+        quitting_=true;
+        for(auto service:{Service::Mail,Service::Calendar}) stop(service);
+        app_.exit(0);
+    }
     RestrictedPage *open(Service service, const QUrl &url = {})
     {
         auto &slot = windows_[index(service)];
@@ -170,12 +218,21 @@ public:
                 app_.exit(11);
                 return false; // orderly test teardown before deleting page
             }
+            if(tray_ && !stopping_[index(service)] && !quitting_ && trayReady(service)) {
+                hide(service);
+                return false;
+            }
+            if(tray_) tray_->stop(service);
             auto &current = windows_[index(service)];
             if (current) {
                 closing_.removeIf([](const auto &w) { return w.isNull(); });
                 closing_.append(current);
                 current.clear();
                 ++epochs_[index(service)];
+            }
+            if(tray_ && !quitting_) {
+                ensureReachable();
+                if(count()==0) app_.exit(0);
             }
             return true;
         });
@@ -201,6 +258,15 @@ public:
                 auto *action = menu->addAction(QString::fromLatin1(pdesktop::definition(target).label));
                 connect(action, &QAction::triggered, this, [this, target] { open(target); });
             }
+            if(tray_) {
+                menu->addSeparator();
+                auto *hideAction=menu->addAction(QStringLiteral("Hide this service"));
+                connect(hideAction,&QAction::triggered,this,[this,service]{hide(service);});
+                auto *stopAction=menu->addAction(QStringLiteral("Stop this service"));
+                connect(stopAction,&QAction::triggered,this,[this,service]{QTimer::singleShot(0,this,[this,service]{stop(service);});});
+                auto *quitAction=menu->addAction(QStringLiteral("Quit suite"));
+                connect(quitAction,&QAction::triggered,this,[this]{QTimer::singleShot(0,this,[this]{quit();});});
+            }
         }
         connect(p, &QWebEnginePage::permissionRequested, p,
                 [](QWebEnginePermission permission) { permission.deny(); });
@@ -212,6 +278,7 @@ public:
         });
         window->resize(1050, 750);
         window->show();
+        if(tray_) tray_->start(service);
         schedule(service,p,url.isEmpty() ? pdesktop::home(service, fixture_) : url);
         return p;
     }
@@ -233,6 +300,10 @@ private:
     std::array<QPointer<QMainWindow>, 2> windows_{};
     std::array<unsigned long long, 2> epochs_{};
     QList<QPointer<QMainWindow>> closing_;
+    std::unique_ptr<TrayController> tray_;
+    std::array<bool,2> stopping_{};
+    bool quitting_=false;
+    int activations_=0;
 };
 
 // Require per-renderer corroboration, not merely the parent Flatpak's seccomp flag.
@@ -504,22 +575,192 @@ private:
     QPointer<QMainWindow> mailWindow_, calendarWindow_;
 };
 
+class TrayFixture final : public QObject {
+public:
+    TrayFixture(ServiceManager &manager,QApplication &app,bool expectTray)
+        :manager_(manager),app_(app),expectTray_(expectTray) {
+        manager_.open(Service::Calendar);
+        timer_.setInterval(200);
+        connect(&timer_,&QTimer::timeout,this,[this]{tick();});
+        timer_.start();
+        QTimer::singleShot(90000,this,[this]{fail();});
+    }
+private:
+    void fail(){std::fprintf(stderr,"Tray fixture failed stage %d.\n",stage_);app_.exit(13);}
+    void advance(){++stage_;busy_=false;}
+    void probe(Service service,bool mark,std::function<void()> passed) {
+        auto *page=manager_.page(service);
+        if(!page || page->isLoading() || page->url()!=pdesktop::home(service,true)) return;
+        if(!rendererSandboxed(page)){fail();return;}
+        const auto pid=page->renderProcessPid();
+        busy_=true;
+        QPointer<TrayFixture> self(this);
+        QPointer<RestrictedPage> guard(page);
+        page->runJavaScript(mark?QStringLiteral("document.querySelector('#fixture')&&(document.body.dataset.tray='retained',true)")
+                               :QStringLiteral("document.querySelector('#fixture')&&document.body.dataset.tray==='retained'"),
+            [self,guard,pid,passed=std::move(passed)](const QVariant &result){
+                if(!self||!guard)return;
+                if(guard->renderProcessPid()!=pid||!rendererSandboxed(guard)){self->fail();return;}
+                if(!result.toBool()){self->busy_=false;return;}
+                passed();
+            });
+    }
+    bool retained(Service service) {
+        auto *p=manager_.page(service);
+        const auto index=service==Service::Mail?0:1;
+        return p && p==pages_[index] && p->renderProcessPid()==pids_[index]
+            && p->history()->count()==histories_[index]
+            && p->lifecycleState()==QWebEnginePage::LifecycleState::Active;
+    }
+    bool action(Service s,TrayController::Action a) {
+        if(!manager_.invokeTray(s,a)){fail();return false;}return true;
+    }
+    void tick(){
+        if(busy_)return;
+        const auto mail=Service::Mail,calendar=Service::Calendar;
+        auto visible=[this](Service s){return manager_.window(s)&&manager_.window(s)->isVisible();};
+        if(!expectTray_) {
+            switch(stage_){
+            case 0:
+                probe(mail,true,[this,mail,calendar]{
+                    if(manager_.trayReady(mail)||manager_.trayReady(calendar)){fail();return;}
+                    manager_.hide(mail);
+                    if(!manager_.window(mail)->isVisible()){fail();return;}
+                    manager_.window(mail)->close();advance();
+                });break;
+            case 1:
+                if(manager_.window(mail))return;
+                probe(calendar,true,[this,calendar]{
+                    if(manager_.count()!=1||!manager_.window(calendar)->isVisible()){fail();return;}
+                    std::puts("No-tray fixture passed: hide refused, ordinary close stopped one, remaining window reachable, explicit quit.");
+                    manager_.quit();
+                });break;
+            }return;
+        }
+        switch(stage_) {
+        case 0:
+            if(!manager_.trayReady(mail)||!manager_.trayReady(calendar))return;
+            probe(mail,true,[this,mail]{
+                pages_[0]=manager_.page(mail);pids_[0]=pages_[0]->renderProcessPid();
+                histories_[0]=pages_[0]->history()->count();advance();
+            });break;
+        case 1:
+            probe(calendar,true,[this,calendar,mail]{
+                pages_[1]=manager_.page(calendar);pids_[1]=pages_[1]->renderProcessPid();
+                histories_[1]=pages_[1]->history()->count();
+                manager_.window(mail)->close();
+                if(action(calendar,TrayController::Action::Hide))advance();
+            });break;
+        case 2:
+            if(visible(mail)||visible(calendar))return;
+            probe(mail,false,[this,mail,calendar]{
+                if(!retained(mail)||!retained(calendar)){fail();return;}advance();
+            });break;
+        case 3:
+            probe(calendar,false,[this,mail,calendar]{
+                if(!retained(mail)||!retained(calendar)){fail();return;}
+                std::puts("Tray fixture hidden both; awaiting second activation.");std::fflush(stdout);
+                advance();
+            });break;
+        case 4:
+            if(manager_.activations()!=1||!visible(mail)||!visible(calendar))return;
+            if(!retained(mail)||!retained(calendar)){fail();return;}
+            if(action(mail,TrayController::Action::Hide)&&action(calendar,TrayController::Action::Hide))advance();
+            break;
+        case 5:
+            if(visible(mail)||visible(calendar))return;
+            {
+                QDBusInterface watcher(QStringLiteral("org.kde.StatusNotifierWatcher"),QStringLiteral("/StatusNotifierWatcher"),
+                                       QStringLiteral("org.kde.StatusNotifierWatcher"));
+                watcher.setTimeout(1000);
+                QDBusReply<bool> result=watcher.call(QStringLiteral("FixtureCycle"));
+                if(!result.isValid()||!result.value()){fail();return;}
+                advance();
+            }break;
+        case 6:
+            if(manager_.trayReady(mail)||manager_.trayReady(calendar)||!visible(mail)||!visible(calendar))return;
+            if(!retained(mail)||!retained(calendar)){fail();return;}
+            advance();break;
+        case 7:
+            if(!manager_.trayReady(mail)||!manager_.trayReady(calendar))return;
+            if(action(mail,TrayController::Action::Hide))advance();
+            break;
+        case 8:
+            if(visible(mail))return;
+            if(action(mail,TrayController::Action::Show))advance();
+            break;
+        case 9:
+            if(!visible(mail))return;
+            probe(mail,false,[this,mail,calendar]{
+                if(!retained(mail)||!retained(calendar)){fail();return;}
+                if(action(mail,TrayController::Action::Stop))advance();
+            });break;
+        case 10:
+            if(manager_.window(mail)||manager_.trayReady(mail))return;
+            probe(calendar,false,[this,calendar,mail]{
+                if(!retained(calendar)||manager_.count()!=1){fail();return;}
+                manager_.open(mail);advance();
+            });break;
+        case 11:
+            if(!manager_.trayReady(mail)||!manager_.trayReady(calendar))return;
+            if(!manager_.page(mail)||manager_.page(mail)==pages_[0]||manager_.page(mail)->isLoading())return;
+            {
+                auto *p=manager_.page(mail);
+                if(!rendererSandboxed(p)){fail();return;}
+                busy_=true;QPointer<TrayFixture> self(this);QPointer<RestrictedPage> guard(p);
+                p->runJavaScript(QStringLiteral("document.querySelector('#fixture')&&document.body.dataset.tray!=='retained'"),
+                  [self,guard,mail,calendar](const QVariant &r){
+                    if(!self||!guard)return;
+                    if(!r.toBool()){self->busy_=false;return;}
+                    if(!rendererSandboxed(guard)||!self->retained(calendar)){self->fail();return;}
+                    std::puts("Tray fixture passed: distinct registered services, hidden Active DOM/history/PID retention, secondary restoration, watcher loss/recovery, show/hide/stop/reopen and quit.");
+                    self->action(mail,TrayController::Action::Quit);
+                  });
+            }break;
+        }
+    }
+    ServiceManager &manager_;QApplication &app_;bool expectTray_;
+    QTimer timer_;int stage_=0;bool busy_=false;
+    std::array<QPointer<RestrictedPage>,2> pages_{};
+    std::array<qint64,2> pids_{};
+    std::array<int,2> histories_{};
+};
+
 int run(QApplication &app, Mode mode, const QString &nonce)
 {
     const bool fixture = mode == Mode::FixtureWrite || mode == Mode::FixtureRead
-        || mode == Mode::FixtureIsolated || mode == Mode::FixtureRouter;
+        || mode == Mode::FixtureIsolated || mode == Mode::FixtureRouter || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray || mode == Mode::FixtureActivate;
     const bool smoke = mode != Mode::Normal;
-    const QString profileName = mode == Mode::FixtureIsolated ? QStringLiteral("fixture-isolated")
+    const QString profileName = (mode == Mode::FixtureTray || mode == Mode::FixtureActivate) ? QStringLiteral("tray-fixture")
+        : (mode == Mode::FixtureNoTray ? QStringLiteral("no-tray-fixture")
+        : (mode == Mode::FixtureIsolated ? QStringLiteral("fixture-isolated")
         : (fixture ? QStringLiteral("fixture")
                    : (mode == Mode::CalendarSmoke ? QStringLiteral("calendar-smoke")
-                       : (smoke ? QStringLiteral("mail-smoke") : QStringLiteral("mail"))));
-    app.setQuitOnLastWindowClosed(!smoke);
+                       : (smoke ? QStringLiteral("mail-smoke") : QStringLiteral("mail"))))));
+    const bool trayEnabled = mode == Mode::Normal || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray;
+    app.setQuitOnLastWindowClosed(!smoke && !trayEnabled);
     const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     const QString root = appData + QStringLiteral("/profiles/") + profileName;
     if (appData.isEmpty() || !QDir().mkpath(root + QStringLiteral("/storage"))
         || !QDir().mkpath(root + QStringLiteral("/cache"))) {
         std::fputs("Could not establish isolated profile.\n", stderr);
         return 2;
+    }
+    std::unique_ptr<Activation> activation;
+    if(mode==Mode::Normal || mode==Mode::FixtureTray || mode==Mode::FixtureActivate) {
+        const auto runtime=QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        const auto socketDir=runtime+QStringLiteral("/app/io.github.izbhle.pdesktop.Dev");
+        if(runtime.isEmpty() || !QDir().mkpath(socketDir)) return 12;
+        activation=std::make_unique<Activation>(socketDir+QStringLiteral("/")+profileName,root+QStringLiteral("/activate.lock"));
+        const auto result=activation->start();
+        if(result==Activation::Result::Relayed) {
+            std::puts("Existing suite activation acknowledged.");
+            return 0;
+        }
+        if(result==Activation::Result::Failed || mode==Mode::FixtureActivate) {
+            std::fputs("Could not activate existing suite exclusively.\n",stderr);
+            return 12;
+        }
     }
     QWebEngineProfile profile(profileName);
     profile.setPersistentStoragePath(root + QStringLiteral("/storage"));
@@ -542,9 +783,16 @@ int run(QApplication &app, Mode mode, const QString &nonce)
                      &profile, [](QWebEngineDownloadRequest *request) { request->cancel(); });
     bool acceptingCallbacks = true;
     int generation = 0;
-    ServiceManager manager(profile, fixture, smoke, smoke && mode != Mode::FixtureRouter, app);
+    ServiceManager manager(profile, fixture, smoke, smoke && mode != Mode::FixtureRouter && !trayEnabled, trayEnabled, app);
+    if(activation) activation->onRestore([&manager]{manager.restore();});
     const auto service = mode == Mode::CalendarSmoke ? Service::Calendar : Service::Mail;
     auto *page = manager.open(service);
+    if(mode==Mode::FixtureTray || mode==Mode::FixtureNoTray) {
+        TrayFixture lifecycle(manager,app,mode==Mode::FixtureTray);
+        const int result=app.exec();
+        if(activation) activation->onRestore({});
+        return result;
+    }
     if (mode == Mode::FixtureRouter) {
         RouterFixture router(manager, app, nonce);
         return app.exec();
@@ -666,6 +914,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
     }
     const int result = app.exec();
     acceptingCallbacks = false;
+    if(activation) activation->onRestore({});
     return result;
 }
 }
@@ -678,10 +927,13 @@ int main(int argc, char **argv)
     else if (argc == 3 && QByteArray(argv[1]) == "--fixture-read") mode = Mode::FixtureRead;
     else if (argc == 3 && QByteArray(argv[1]) == "--fixture-isolated") mode = Mode::FixtureIsolated;
     else if (argc == 3 && QByteArray(argv[1]) == "--fixture-router") mode = Mode::FixtureRouter;
+    else if (argc == 2 && QByteArray(argv[1]) == "--fixture-tray") mode = Mode::FixtureTray;
+    else if (argc == 2 && QByteArray(argv[1]) == "--fixture-no-tray") mode = Mode::FixtureNoTray;
+    else if (argc == 2 && QByteArray(argv[1]) == "--fixture-activate") mode = Mode::FixtureActivate;
     else if (argc == 2 && QByteArray(argv[1]) == "--smoke-mail") mode = Mode::MailSmoke;
     else if (argc == 2 && QByteArray(argv[1]) == "--smoke-calendar") mode = Mode::CalendarSmoke;
     else if (argc != 1) {
-        std::fputs("Usage: pdesktop [--fixture-write NONCE | --fixture-read NONCE | --fixture-isolated NONCE | --fixture-router NONCE | --smoke-mail | --smoke-calendar]\n", stderr);
+        std::fputs("Usage: pdesktop [--fixture-write NONCE | --fixture-read NONCE | --fixture-isolated NONCE | --fixture-router NONCE | --fixture-tray | --fixture-no-tray | --fixture-activate | --smoke-mail | --smoke-calendar]\n", stderr);
         return 2;
     }
     if (argc == 3) {

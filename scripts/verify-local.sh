@@ -7,7 +7,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
 app=io.github.izbhle.pdesktop.Dev
 tmp="$(mktemp -d)"
-trap 'if [[ -n ${weston_pid:-} ]]; then kill "$weston_pid" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
+trap 'for pid in ${weston_pid:-} ${watcher_pid:-} ${tray_pid:-}; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
 export XDG_RUNTIME_DIR="$tmp/runtime"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -29,9 +29,11 @@ filesystems=xdg-config/kdeglobals:ro;
 com.canonical.AppMenu.Registrar=talk
 org.kde.kconfig.notify=talk
 org.kde.KGlobalSettings=talk
+org.kde.StatusNotifierWatcher=talk
 EOF
 )"
-if [[ "$actual_permissions" != "$expected_permissions" ]]; then
+normalize_permissions() { awk '/^\[/ { section=$0; next } NF {print section,$0}' | LC_ALL=C sort; }
+if [[ "$(printf '%s\n' "$actual_permissions" | normalize_permissions)" != "$(printf '%s\n' "$expected_permissions" | normalize_permissions)" ]]; then
   printf '%s\n' 'Unexpected installed Flatpak permissions; review runtime and manifest before testing.' >&2
   exit 1
 fi
@@ -53,3 +55,32 @@ flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixt
 flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-mail
 flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-router "$nonce"
 flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-calendar
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-no-tray
+/usr/bin/python3 scripts/statusnotifier-fixture.py >"$tmp/watcher.log" 2>&1 &
+watcher_pid=$!
+for _ in $(seq 1 50); do
+  grep -q 'watcher/host ready' "$tmp/watcher.log" && break
+  sleep .2
+done
+grep -q 'watcher/host ready' "$tmp/watcher.log"
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-tray >"$tmp/tray.log" 2>&1 &
+tray_pid=$!
+for _ in $(seq 1 250); do
+  grep -q 'awaiting second activation' "$tmp/tray.log" && break
+  kill -0 "$tray_pid" 2>/dev/null || break
+  sleep .2
+done
+if ! grep -q 'awaiting second activation' "$tmp/tray.log"; then
+  cat "$tmp/tray.log" "$tmp/watcher.log"
+  exit 1
+fi
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-activate
+if ! wait "$tray_pid"; then
+  cat "$tmp/tray.log" "$tmp/watcher.log"
+  exit 1
+fi
+tray_pid=
+cat "$tmp/tray.log" "$tmp/watcher.log"
+grep -q 'Tray fixture passed:' "$tmp/tray.log"
+grep -q 'two distinct registered tray items and four service actions each' "$tmp/watcher.log"
+grep -q 'independent removal and renewed registration' "$tmp/watcher.log"
