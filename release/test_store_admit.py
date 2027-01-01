@@ -93,6 +93,11 @@ def main():
     pr=get(f"/pulls/{admitted['pr']}")
     review=get(f"/pulls/{admitted['pr']}/reviews/{admitted['review']}")
     runs={name:get(f"/actions/runs/{admitted[name]}") for name in (*WORKFLOWS,*PR_WORKFLOWS)}
+    for key,sha in (("validation",admitted["source"]),("pr_validation",admitted["head"])):
+        jobs=get(f"/actions/runs/{admitted[key]}/jobs?per_page=100")
+        need(jobs.get("total_count",101)<=100,"validation job inventory exceeds bound")
+        for job_name in ("validate-disabled","verify-initial-absence"):
+            need(len([j for j in jobs["jobs"] if j.get("name")==job_name and j.get("conclusion")=="success" and j.get("status")=="completed" and j.get("run_id")==admitted[key] and j.get("head_sha")==sha and j.get("run_attempt")==1])==1,"actual source-validation/readiness job missing")
     relation=get(f"/compare/{admitted['source']}...{main}")["status"]
     metadata=get("/contents/packaging/io.github.izbhle.pdesktop.Dev.metainfo.xml?ref="+admitted["source"])
     version_xml=ET.fromstring(base64.b64decode(metadata["content"])).find("releases/release").attrib["version"]

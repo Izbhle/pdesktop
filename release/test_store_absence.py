@@ -21,6 +21,13 @@ def main():
     else:
         need(os.environ.get("GITHUB_EVENT_NAME")=="push" and os.environ.get("GITHUB_REF")=="refs/heads/main","wrong readiness event")
         sha=os.environ["GITHUB_SHA"]
+        # This first-store readiness is required on the exact activation merge,
+        # not unrelated future main revisions after publication.
+        pr=json.loads(fetch(API+"/pulls/22"))
+        need(pr.get("number")==22 and pr.get("user",{}).get("id")==5260595 and pr.get("base",{}).get("ref")=="main" and pr.get("base",{}).get("repo",{}).get("id")==1520474093 and pr.get("head",{}).get("repo",{}).get("id")==1520474093 and pr.get("merged") is True,"activation PR identity unavailable")
+        if pr.get("merge_commit_sha")!=sha:
+            print("Initial-store readiness not applicable to unrelated main revision:",sha)
+            return
     need(subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()==sha,"readiness source mismatch")
     token=os.environ["GH_TOKEN"]
     repo=json.loads(fetch(API,token))

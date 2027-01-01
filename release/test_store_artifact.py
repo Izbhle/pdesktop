@@ -50,13 +50,28 @@ REPO_FIXED={"config","summary","summary.sig","summary.idx","summary.idx.sig"}
 def normalize_local_repo(root):
     # Only the fresh private copy of an idle OSTree repository can have its
     # zero-byte local advisory lock removed. It is not served metadata.
-    # No other hidden/cache/private path is silently discarded.
+    # The computed uncompressed cache is local-only, never served. Reject any
+    # unexpected entry before removing it from the fresh idle copy.
     root=Path(root)
     lock=root/".lock"
     if lock.exists() or lock.is_symlink():
-        need(not lock.is_symlink() and lock.is_file() and lock.stat().st_size==0,"unexpected local OSTree .lock")
+        need(not lock.is_symlink() and lock.is_file() and lock.stat().st_size==0 and lock.stat().st_nlink==1,"unexpected local OSTree .lock")
         lock.unlink()
         print("Excluded exact empty local OSTree advisory lock (.lock).")
+    cache=root/"uncompressed-objects-cache"
+    if cache.exists() or cache.is_symlink():
+        need(not cache.is_symlink() and cache.is_dir(),"unexpected local OSTree cache")
+        dirs=[];files=[]
+        for prefix in cache.iterdir():
+            need(not prefix.is_symlink() and prefix.is_dir() and re.fullmatch(r"[0-9a-f]{2}",prefix.name),"unexpected local OSTree cache prefix")
+            dirs.append(prefix)
+            for entry in prefix.iterdir():
+                need(not entry.is_symlink() and entry.is_file() and entry.stat().st_nlink==1 and re.fullmatch(r"[0-9a-f]{62}\.file",entry.name),"unexpected local OSTree cache object")
+                files.append(entry)
+        for entry in files: entry.unlink()
+        for prefix in dirs: prefix.rmdir()
+        cache.rmdir()
+        print("Excluded validated local OSTree cache objects:",len(files))
 
 def validate_repo(root, signed):
     root=Path(root)

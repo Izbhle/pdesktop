@@ -109,9 +109,18 @@ python3 release/test_store_artifact.py normalize-local-repo "$tmp/unsigned-shape
 python3 - "$tmp/unsigned-shape-regular" <<'PY'
 import sys
 sys.path.insert(0,"release")
-from test_store_artifact import validate_repo
-print("Actual unsigned first-store transfer structure verified:",validate_repo(sys.argv[1],False))
+from test_store_artifact import validate_repo,archive,extract,inventory
+from pathlib import Path
+root=Path(sys.argv[1])
+commit=validate_repo(root,False)
+print("Actual unsigned first-store transfer structure verified:",commit)
+archive_path=root.parent/"unsigned-shape.tar.gz"
+destination=root.parent/"unsigned-shape-extracted"
+assert extract(archive_path,destination,archive(root,archive_path))==inventory(root)
+assert validate_repo(destination,False)==commit
+print("Actual unsigned archive round trip verified:",commit)
 PY
+ostree --repo="$tmp/unsigned-shape-extracted" fsck
 ostree --repo="$tmp/unsigned-shape-regular" fsck
 ostree --repo="$tmp/unsigned-shape-regular" prune --refs-only --no-prune >"$tmp/shape-prune.log"
 cat "$tmp/shape-prune.log"

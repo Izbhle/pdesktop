@@ -173,6 +173,18 @@ class GateTests(unittest.TestCase):
             (repo/".lock").write_text("unexpected")
             with self.assertRaises(Denied): normalize_local_repo(repo)
             (repo/".lock").unlink()
+            cache=repo/"uncompressed-objects-cache"/"aa"
+            cache.mkdir(parents=True)
+            cached=cache/("b"*62+".file")
+            cached.write_text("synthetic local cache")
+            badcache=cache/"unexpected"
+            badcache.symlink_to(cached)
+            with self.assertRaises(Denied): normalize_local_repo(repo)
+            self.assertTrue(cached.exists())
+            badcache.unlink()
+            normalize_local_repo(repo)
+            self.assertFalse(cache.exists())
+            self.assertEqual(validate_shape(root,"transfer"),commit)
             (repo/"unexpected.txt").write_text("synthetic")
             with self.assertRaises(Denied): validate_shape(root,"transfer")
             (repo/"unexpected.txt").unlink()
