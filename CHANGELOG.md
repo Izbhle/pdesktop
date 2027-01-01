@@ -7,3 +7,5 @@
 - Adds Calendar alongside Mail in its own development window. Choose either service from the Services menu; supported cross-service links open the corresponding window without replacing the originating page.
 
 - Keeps Mail and Calendar running independently in the tray when available. Restore, hide or stop each service, or quit the suite; losing the tray restores reachable windows. Launching again restores the existing suite rather than opening a competing profile.
+
+- Adds explicitly enabled, private Mail and Calendar desktop notifications. Notices contain generic service labels only and can restore or dismiss the active service. Mail may show a new-notification dot; it is not an unread count.

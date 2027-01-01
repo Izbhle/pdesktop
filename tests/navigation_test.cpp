@@ -47,6 +47,18 @@ private slots:
         QCOMPARE(pdesktop::classify(Service::Mail,cal,false,false,true),Route::Stay);
         QCOMPARE(pdesktop::classify(Service::Calendar,QUrl("https://account.proton.me/login"),false,true,true),Route::Stay);
     }
+    void supportedNotificationOrigins()
+    {
+        QCOMPARE(pdesktop::supportedOrigin(QUrl("https://mail.proton.me/"),false).value(),Service::Mail);
+        QCOMPARE(pdesktop::supportedOrigin(QUrl("https://calendar.proton.me:443/"),false).value(),Service::Calendar);
+        QVERIFY(!pdesktop::supportedOrigin(QUrl("https://account.proton.me/"),false));
+        QVERIFY(!pdesktop::supportedOrigin(QUrl("https://mail.proton.me.evil.invalid/"),false));
+        QVERIFY(!pdesktop::supportedOrigin(QUrl("https://mail.proton.me:444/"),false));
+        QVERIFY(!pdesktop::supportedOrigin(QUrl("https://evil@calendar.proton.me/"),false));
+        QVERIFY(!pdesktop::supportedOrigin(QUrl("pdesktop-fixture://local/index"),false));
+        QVERIFY(!pdesktop::supportedOrigin(QUrl("https://mail.proton.me/"),true));
+        QCOMPARE(pdesktop::supportedOrigin(QUrl("pdesktop-fixture://local/index"),true).value(),Service::Mail);
+    }
     void fixtureIsolation()
     {
         const auto mail=pdesktop::home(Service::Mail,true), cal=pdesktop::home(Service::Calendar,true);

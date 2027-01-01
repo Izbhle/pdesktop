@@ -20,6 +20,8 @@ public:
     bool ready(Service service) const;
     bool invoke(Service service,Action action);
     void refresh();
+    void setMailDot(bool value);
+    bool mailDot() const {return mailDot_;}
 private:
     struct Entry {
         bool started=false;
@@ -37,4 +39,5 @@ private:
     std::function<void()> changed_;
     QTimer timer_;
     unsigned counter_=0;
+    bool mailDot_=false;
 };

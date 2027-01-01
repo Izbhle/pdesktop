@@ -32,7 +32,7 @@ QSet<QString> ownTrayConnections(unsigned upperBound) {
     }
     return names;
 }
-QIcon iconFor(pdesktop::Service service) {
+QIcon iconFor(pdesktop::Service service,bool dot=false) {
     QPixmap pix(48,48); pix.fill(Qt::transparent);
     QPainter p(&pix); p.setRenderHint(QPainter::Antialiasing);
     p.setPen(QPen(Qt::white,3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
@@ -45,6 +45,7 @@ QIcon iconFor(pdesktop::Service service) {
         p.drawLine(QPointF(17,7),QPointF(17,14)); p.drawLine(QPointF(31,7),QPointF(31,14));
         p.drawRect(QRectF(15,25,5,5)); p.drawRect(QRectF(27,25,5,5));
     }
+    if(dot && service==pdesktop::Service::Mail){p.setPen(QPen(Qt::black,2));p.setBrush(QColor(255,255,255));p.drawEllipse(QRectF(32,3,13,13));}
     return QIcon(pix);
 }
 }
@@ -85,8 +86,10 @@ void TrayController::create(Service service) {
     }
     const auto bound=std::min(4096u,128u+8u*std::min(++counter_,496u));
     const auto before=ownTrayConnections(bound);
-    entry.icon=new QSystemTrayIcon(iconFor(service),this);
-    entry.icon->setToolTip(QStringLiteral("PDesktop %1").arg(label));
+    if(service==Service::Mail){auto *unknown=entry.menu->addAction(QStringLiteral("Unread count unknown"));unknown->setEnabled(false);}
+    entry.icon=new QSystemTrayIcon(iconFor(service,mailDot_),this);
+    entry.icon->setToolTip(service==Service::Mail?QStringLiteral("PDesktop Mail — unread count unknown"):QStringLiteral("PDesktop %1").arg(label));
+    if(service==Service::Mail && mailDot_)entry.icon->setToolTip(QStringLiteral("PDesktop Mail — new notification (unread count unknown)"));
     entry.icon->setContextMenu(entry.menu);
     connect(entry.icon,&QSystemTrayIcon::activated,this,[this,service](QSystemTrayIcon::ActivationReason reason){
         if(reason==QSystemTrayIcon::Trigger || reason==QSystemTrayIcon::DoubleClick) handler_(service,Action::Show);
@@ -120,4 +123,10 @@ void TrayController::refresh() {
         entry.ready=current;
     }
     if(changed) changed_();
+}
+
+void TrayController::setMailDot(bool value){
+    mailDot_=value;
+    auto &entry=entries_[index(Service::Mail)];
+    if(entry.icon){entry.icon->setIcon(iconFor(Service::Mail,value));entry.icon->setToolTip(value?QStringLiteral("PDesktop Mail — new notification (unread count unknown)"):QStringLiteral("PDesktop Mail — unread count unknown"));}
 }
