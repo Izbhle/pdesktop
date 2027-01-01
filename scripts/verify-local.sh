@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+test "$(id -u)" != 0
+test -z "${QTWEBENGINE_DISABLE_SANDBOX:-}${QTWEBENGINE_CHROMIUM_FLAGS:-}${QTWEBENGINE_REMOTE_DEBUGGING:-}"
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo"
+app=io.github.izbhle.pdesktop.Dev
+tmp="$(mktemp -d)"
+trap 'if [[ -n ${weston_pid:-} ]]; then kill "$weston_pid" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
+export XDG_RUNTIME_DIR="$tmp/runtime"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak remote-info --user flathub org.kde.Platform//6.12
+flatpak remote-info --user flathub org.kde.Sdk//6.12
+flatpak-builder --user --install --install-deps-from=flathub --force-clean "$tmp/build" "$app.json"
+flatpak info --user --show-permissions "$app"
+weston --backend=headless-backend.so --socket=pdesktop-ci --idle-time=0 --log="$tmp/weston.log" &
+weston_pid=$!
+export WAYLAND_DISPLAY=pdesktop-ci
+for _ in $(seq 1 50); do
+  [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
+  sleep .2
+done
+test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+# Fresh, disposable HOME is not passed to Flatpak; app-specific storage is kept
+# separate by the Dev ID. CI runners are fresh and the fixture profile uses no
+# real service. The write/read modes are repeatable in an existing Dev install.
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-write
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-read
+flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-mail

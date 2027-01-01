@@ -1,0 +1,37 @@
+# Development baseline
+
+This source builds a C++20 Qt Widgets/WebEngine development window for Mail only. No account login, external-browser routing, popups, downloads, notifications, tray, other services or release distribution is part of this baseline.
+
+## Local Flatpak (preferred)
+
+Use a non-root Linux user with Flatpak, flatpak-builder, a running user D-Bus session and a Wayland compositor. The provisional development ID is `io.github.izbhle.pdesktop.Dev`. It is not a final product/store ID.
+
+The manifest selects org.kde.Platform//6.12 and org.kde.Sdk//6.12. KDE's qt6.12 runtime incorporates WebEngine including Flatpak-specific Chromium sandbox patches; no separate BaseApp is included. The x86_64 runtime and SDK refs were queried on 2027-01-01. See [KDE runtime source](https://invent.kde.org/packaging/flatpak-kde-runtime/-/tree/qt6.12), [sandbox patch](https://invent.kde.org/packaging/flatpak-kde-runtime/-/blob/qt6.12/patch/chromium-flatpak-add-initial-sandbox-support.patch), and [Flatpak sandbox permissions](https://docs.flatpak.org/en/latest/sandbox-permissions.html). Runtime branches receive updates; review support/security status before future builds, and record exact resolved commits for evidence. The app module builds checked-out local source with no network fetches in the build commands.
+
+From the checked-out revision:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak-builder --user --install --install-deps-from=flathub --force-clean /tmp/pdesktop-dev-build io.github.izbhle.pdesktop.Dev.json
+flatpak run --user io.github.izbhle.pdesktop.Dev
+```
+
+The development manifest grants network (genuine web page), Wayland (window), and DRI (rendering) only. No X11 fallback, host/home filesystem mount, broad bus/device access, or sandbox-disabling flags. It uses no custom privileged native API or WebChannel. The profile uses exact HTTPS Mail and genuine account origins for top-level pages (the latter accounts for legitimate unauthenticated redirects); no unknown top-level navigation, popup or external protocol handoff. Chromium handles TLS, site isolation and subresources. Downloads and permission requests are denied for this baseline. Authentication is not tested or required; do not enter credentials during baseline verification.
+
+Persistent development data is stored in the application's private app data location, with separate named profiles for normal Mail, genuine-page smoke and deterministic fixture. The Flatpak ID is distinct and the fixture never accesses a real account.
+
+## Repeatable checks
+
+The CI workflow checks out the exact PR head (or main push), runs a source-first local Flatpak build invoking CTest, installs the resulting development app in the runner, and runs its real entry point under headless Weston Wayland. No artifact is uploaded or published.
+
+To reproduce on a disposable development machine with Flatpak, flatpak-builder, Weston and dbus-run-session:
+
+```sh
+dbus-run-session -- bash scripts/verify-local.sh
+```
+
+This opens the fixture twice (write then read persisted local storage using a distinct named fixture profile, with network explicitly disabled) and opens the real Mail landing page without signing in in a separate smoke profile. Each invocation must verify a real renderer, Seccomp filter mode, NoNewPrivs and a deeper PID namespace than the application before accepting the document. An inaccessible or ambiguous renderer is a failure, not a bypass. The genuine-page smoke has a bounded timeout. Do not log page contents, query strings, tokens or screenshots containing account information. No sandbox-disabling flags are allowed. The app refuses root and external Chromium/security overrides.
+
+The CI Wayland compositor does not establish KDE Plasma-specific behavior or real GPU support. Record the actual platform and no-account rendering test outcome rather than claiming broad compatibility. The real page is externally hosted, so a failed network or unsupported browser check remains an explicit unresolved case until verified. User-facing release readiness, sign-in, SSO, portal file dialogs, Pass isolation, tray and notifications are not established by this task.
+
+For a native development build (not supported distribution), use Qt 6.8+ with Widgets, WebEngine and Test, CMake and Ninja. Configure `cmake -S . -B build -G Ninja`, build with `cmake --build build`, and run `ctest --test-dir build --output-on-failure`. These native checks alone do not verify Flatpak permissions or its nested renderer sandbox.
