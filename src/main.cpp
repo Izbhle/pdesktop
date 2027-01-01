@@ -7,6 +7,7 @@
 #include <QRegularExpression>
 #include <QMessageBox>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QTimer>
 #include <QWebEngineDownloadRequest>
 #include <QWebEngineLoadingInfo>
@@ -69,8 +70,13 @@ private:
 
 // Require per-renderer corroboration, not merely the parent Flatpak's seccomp flag.
 // This reads local process metadata only; no URLs, credentials or profile data.
-bool rendererSandboxed(qint64 pid)
+bool rendererSandboxed(const QWebEnginePage *page)
 {
+    // Qt's typed renderer API supplies the PID for this particular page. A
+    // Chromium zygote child can inherit/rewrite argv, so command-line flags
+    // are not reliable renderer identity. Bind the typed PID to the kernel
+    // process record, then re-read the page PID to reject a renderer switch.
+    const auto pid = page->renderProcessPid();
     if (pid <= 0) {
         std::fputs("Renderer sandbox evidence: no renderer PID.\n", stderr);
         return false;
@@ -79,28 +85,26 @@ bool rendererSandboxed(qint64 pid)
     QFile status(proc + QStringLiteral("status"));
     const bool statusReadable = status.open(QIODevice::ReadOnly);
     const QByteArray fields = statusReadable ? status.readAll() : QByteArray();
-    QFile cmdline(proc + QStringLiteral("cmdline"));
-    const bool cmdlineReadable = cmdline.open(QIODevice::ReadOnly);
-    const bool renderer = cmdlineReadable && cmdline.readAll().split('\0').contains("--type=renderer");
     QFile browser(QStringLiteral("/proc/self/status"));
     const bool browserReadable = browser.open(QIODevice::ReadOnly);
-    const auto depth = [](const QByteArray &data) {
+    const auto pids = [](const QByteArray &data) {
         const auto match = QRegularExpression(QStringLiteral("^NSpid:\\s+([^\\n]+)$"),
             QRegularExpression::MultilineOption).match(QString::fromLatin1(data));
-        return match.hasMatch() ? match.captured(1).simplified().split(QLatin1Char(' ')).size() : 0;
+        return match.hasMatch() ? match.captured(1).simplified().split(QLatin1Char(' ')) : QStringList();
     };
-    const auto browserDepth = depth(browserReadable ? browser.readAll() : QByteArray());
-    const auto rendererDepth = depth(fields);
+    const auto browserPids = pids(browserReadable ? browser.readAll() : QByteArray());
+    const auto rendererPids = pids(fields);
+    const bool pidBound = !rendererPids.isEmpty() && rendererPids.first().toLongLong() == pid
+        && fields.contains("\nPid:\t" + QByteArray::number(pid) + "\n")
+        && page->renderProcessPid() == pid;
     const bool seccomp = fields.contains("Seccomp:\t2\n");
     const bool noNewPrivs = fields.contains("NoNewPrivs:\t1\n");
-    // Restricted evidence only; never output raw proc status/command line.
     std::fprintf(stderr,
-                 "Renderer sandbox evidence: pid=%lld status=%d cmdline=%d renderer=%d seccomp=%d no-new-privs=%d browser-depth=%lld renderer-depth=%lld\n",
-                 static_cast<long long>(pid), statusReadable, cmdlineReadable, renderer,
-                 seccomp, noNewPrivs, static_cast<long long>(browserDepth),
-                 static_cast<long long>(rendererDepth));
-    return renderer && seccomp && noNewPrivs
-        && browserDepth > 0 && rendererDepth > browserDepth;
+                 "Renderer sandbox evidence: page-pid=%lld bound=%d seccomp=%d no-new-privs=%d browser-depth=%lld renderer-depth=%lld\n",
+                 static_cast<long long>(pid), pidBound, seccomp, noNewPrivs,
+                 static_cast<long long>(browserPids.size()), static_cast<long long>(rendererPids.size()));
+    return pidBound && seccomp && noNewPrivs && !browserPids.isEmpty()
+        && rendererPids.size() > browserPids.size();
 }
 
 int run(QApplication &app, Mode mode, const QString &nonce)
@@ -191,7 +195,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
                          [&, page, poll] {
             poll->stop();
             const auto pid = page->renderProcessPid();
-            if (!rendererSandboxed(pid)) {
+            if (!rendererSandboxed(page)) {
                 std::fputs("Renderer sandbox evidence unavailable or failed.\n", stderr);
                 app.exit(6);
                 return;
@@ -222,10 +226,15 @@ int run(QApplication &app, Mode mode, const QString &nonce)
                 })())JS");
             }
             const int requestGeneration = generation;
-            page->runJavaScript(script, [&, page, poll, requestGeneration](const QVariant &result) {
+            page->runJavaScript(script, [&, page, poll, requestGeneration, pid](const QVariant &result) {
                 // Qt may invoke callbacks while the page is being destroyed.
                 if (!acceptingCallbacks || requestGeneration != generation)
                     return;
+                if (page->renderProcessPid() != pid || !rendererSandboxed(page)) {
+                    std::fputs("Renderer changed or sandbox evidence no longer valid.\n", stderr);
+                    app.exit(6);
+                    return;
+                }
                 if (!result.toBool()) {
                     if (mode == Mode::MailSmoke) {
                         poll->start();
