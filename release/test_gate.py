@@ -114,7 +114,7 @@ class GateTests(unittest.TestCase):
             config.write_text("[core]\nrepo_version=1\nmode=archive-z2\n[remote \"unknown\"]\nurl=https://example.invalid\n")
             with self.assertRaises(Denied): validate_shape(root,"transfer")
     def test_public_pin_is_all_or_none(self):
-        pins=[TRUST.get(k) for k in ("public_certificate","primary_fingerprint","signing_subkey_fingerprint")]
+        pins=[TRUST.get(k) for k in ("public_certificate","primary_fingerprint","signing_subkey_fingerprint","public_certificate_sha256")]
         self.assertTrue(all(x is None for x in pins) or all(x is not None for x in pins))
         if all(x is not None for x in pins):
             from test_store_public import validate_public

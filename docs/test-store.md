@@ -16,7 +16,7 @@ actual tag creation, credential, upload, or Pages setting change. The
 read-only source validation workflow executes deterministic rejection tests on
 PR/main. Final trust configuration requires the actual owner public-only
 certificate and full primary/signing-subkey fingerprints, independent
-validation and an assessed staged profile. No fake or reusable proof key.
+validation and an assessed staged profile. No fake or reusable proof key. Owner-supplied public cert is pinned by exact SHA-256 b63670fa33773399f412c4cf67ba959e8db268528d4757a36b43844cf8d6e5bf and independently confirmed full RSA3072 primary 61F60A6E95915ED10A9650EF2B2125B4B8495028 (certification-only, 2-year validity from creation) and signing subkey F0E8E343C278D1BD69DED7A8B18A082D09238292 (signing-only, 1-year validity from creation). Actual public-only packet shape, self/binding signatures and current expiry are checked. The trust configuration remains disabled.
 
 A separately authorized activation must review the exact control workflow,
 configure the signing environment, pin the approved release issue identity,
@@ -48,7 +48,14 @@ Release-validation: <exact main Test-store source validation run ID>
 Prior-receipt: none
 ```
 
-The source review anchor must be exactly the following two lines (the actual independent Reviewer verdict is separately confirmed):\n\n```text\nPDesktop independent verdict: APPROVE\nHead: <exact reviewed PR head SHA>\n```\n\nA future dispatch uses only its comment ID. Admission verifies owner/repository
+The source review anchor must be exactly the following two lines (the actual independent Reviewer verdict is separately confirmed):
+
+```text
+PDesktop independent verdict: APPROVE
+Head: <exact reviewed PR head SHA>
+```
+
+A future dispatch uses only its comment ID. Admission verifies owner/repository
 numeric identity and parent/author, grammar, unedited chronology, immutable annotated tag
 resolution, exact reviewed merge and tree, independent review anchor, four
 successful exact main CI runs predating request, selected source equal to the exact current independently reviewed control main and app version. A fresh exact first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
@@ -56,7 +63,8 @@ The coordinator verifies independent Reviewer evidence and actual applicable
 authority; a GitHub COMMENT alone does not establish a separate human reviewer.
 Request, tag, source and signed prior receipt are revalidated before publish,
 with serialized non-canceling release concurrency and stale/replay/duplicate
-rejection. A missing/nonverified prior state is not accepted except verified\n404 on the receipt/signature, root, descriptors, public cert and repository metadata plus no Pages deployment history and independently assessed initial absence.
+rejection. A missing/nonverified prior state is not accepted except verified
+404 on the receipt/signature, root, descriptors, public cert and repository metadata plus no Pages deployment history and independently assessed initial absence.
 
 ## Future separate jobs
 

@@ -73,6 +73,7 @@ def require_enabled(trust):
         need(type(trust.get(key)) is str and re.fullmatch(r"[A-F0-9]{40}", trust[key]), "untrusted certificate pin")
     need(trust["primary_fingerprint"] != trust["signing_subkey_fingerprint"], "separate signing subkey required")
     need(trust.get("public_certificate") == "release/pdesktop-test-public.asc", "certificate not pinned")
+    need(type(trust.get("public_certificate_sha256")) is str and re.fullmatch(DIGEST,trust["public_certificate_sha256"]),"certificate digest not pinned")
     need(trust.get("expected_test_url") == "https://izbhle.github.io/pdesktop/", "unexpected test host")
     need(trust.get("app_ref") == "app/io.github.izbhle.pdesktop.Dev/x86_64/test", "unexpected app ref")
 

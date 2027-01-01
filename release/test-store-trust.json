@@ -9,8 +9,9 @@
   "app_ref": "app/io.github.izbhle.pdesktop.Dev/x86_64/test",
   "release_issue_number": null,
   "release_issue_id": null,
-  "public_certificate": null,
-  "primary_fingerprint": null,
-  "signing_subkey_fingerprint": null,
-  "initial_pages_absence_verified": false
+  "public_certificate": "release/pdesktop-test-public.asc",
+  "primary_fingerprint": "61F60A6E95915ED10A9650EF2B2125B4B8495028",
+  "signing_subkey_fingerprint": "F0E8E343C278D1BD69DED7A8B18A082D09238292",
+  "initial_pages_absence_verified": false,
+  "public_certificate_sha256": "b63670fa33773399f412c4cf67ba959e8db268528d4757a36b43844cf8d6e5bf"
 }
