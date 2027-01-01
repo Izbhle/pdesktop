@@ -29,22 +29,34 @@ assert expected and expected <= actual, f"Missing extracted first-party source: 
 print("CodeQL extracted first-party functions from:", *sorted(expected), sep="\n")
 paths = sorted(Path(os.environ["SARIF_DIR"]).glob("*.sarif"))
 assert paths and os.environ["SARIF_ID"], "Missing actual SARIF or GitHub receipt"
+# CodeQL can omit SARIF rule metadata for queries with no findings, so
+# validate execution separately using actual evaluated security-query BQRS.
+query_root = database / "results/codeql/cpp-queries"
+evaluated = [path for path in query_root.rglob("*.bqrs") if path.stat().st_size > 0]
+security_queries = [path for path in evaluated if "Security" in path.relative_to(query_root).parts]
+assert evaluated and security_queries, "No actual evaluated CodeQL security query results"
 counts = collections.Counter()
-query_count = 0
+rule_count = 0
 for path in paths:
     data = json.loads(path.read_text())
     assert data.get("version") == "2.1.0" and data.get("runs"), "Missing analysis runs"
     for run in data["runs"]:
-        driver = run["tool"]["driver"]
-        rules = driver.get("rules", [])
-        query_count += len(rules)
+        tool = run["tool"]
+        driver = tool["driver"]
+        assert "codeql" in driver["name"].lower(), "Unexpected SARIF tool"
+        assert isinstance(run["results"], list), "Missing actual SARIF results array"
+        for invocation in run.get("invocations", []):
+            assert invocation.get("executionSuccessful") is not False, "Unsuccessful SARIF invocation"
+        rules = [rule for component in [driver, *tool.get("extensions", [])]
+                 for rule in component.get("rules", [])]
+        rule_count += len(rules)
         by_id = {rule["id"]: rule for rule in rules}
         for result in run["results"]:
             rule = by_id.get(result.get("ruleId"), {})
             severity = rule.get("properties", {}).get("security-severity", result.get("level", "unknown"))
             counts[str(severity)] += 1
-assert query_count > 0, "No CodeQL rules in actual report"
-print("Actual SARIF reports:", len(paths), "rules:", query_count, "findings:", sum(counts.values()))
+print("Evaluated CodeQL query result files:", len(evaluated), "security:", len(security_queries))
+print("Actual SARIF reports:", len(paths), "rule descriptors:", rule_count, "findings:", sum(counts.values()))
 print("Finding severity counts:", json.dumps(dict(counts), sort_keys=True))
 print("GitHub SARIF receipt:", os.environ["SARIF_ID"])
 if counts:

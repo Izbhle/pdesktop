@@ -6,7 +6,10 @@ export LC_ALL=C
 git rev-parse HEAD
 flatpak --version
 flatpak-builder --version
-flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+data="$(mktemp -d)"
+trap 'rm -rf "$data"' EXIT
+export XDG_DATA_HOME="$data"
+flatpak remote-add --user flathub https://flathub.org/repo/flathub.flatpakrepo
 # Use the official signed remote, never disable verification.
 python3 - <<'PY'
 import configparser
@@ -18,16 +21,25 @@ assert config.read(path), "Missing Flatpak OSTree remote config"
 assert config.getboolean('remote "flathub"', "gpg-verify"), "Unsigned remote not accepted"
 print("Official Flathub commit signature verification enabled.")
 PY
-for ref in org.kde.Platform//6.12 org.kde.Sdk//6.12; do
+declare -A commits
+for name in org.kde.Platform org.kde.Sdk; do
+  ref="runtime/$name/x86_64/6.12"
   info="$(flatpak remote-info --user flathub "$ref")"
   printf '%s\n' "$info"
   if grep -qiE "End-of-life:|End of life:|EOL:" <<<"$info"; then exit 1; fi
+  test "$(awk '/^[[:space:]]*Ref:/ {print $2}' <<<"$info")" = "$ref"
+  commit="$(awk '/^[[:space:]]*Commit:/ {print $2}' <<<"$info")"
+  [[ "$commit" =~ ^[0-9a-f]{64}$ ]]
+  commits["$ref"]="$commit"
 done
-flatpak install --user --noninteractive -y flathub org.kde.Platform//6.12 org.kde.Sdk//6.12
-for ref in org.kde.Platform//6.12 org.kde.Sdk//6.12; do
+flatpak install --user --noninteractive -y flathub runtime/org.kde.Platform/x86_64/6.12 runtime/org.kde.Sdk/x86_64/6.12
+for ref in runtime/org.kde.Platform/x86_64/6.12 runtime/org.kde.Sdk/x86_64/6.12; do
   info="$(flatpak info --user "$ref")"
   printf '%s\n' "$info"
-  test -n "$(flatpak info --user --show-commit "$ref")"
+  test "$(flatpak info --user --show-ref "$ref")" = "$ref"
+  test "$(flatpak info --user --show-origin "$ref")" = flathub
+  test "$(flatpak info --user --show-commit "$ref")" = "${commits[$ref]}"
+  printf 'Exact signed remote and installed receipt matched: %s %s\n' "$ref" "${commits[$ref]}"
   if grep -qiE "End-of-life:|End of life:|EOL:" <<<"$info"; then exit 1; fi
 done
 # Compile and run a version-only probe in the installed SDK; no renderer,

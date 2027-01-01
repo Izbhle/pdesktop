@@ -12,8 +12,8 @@ the [supported Ubuntu 26.04 runner](https://github.com/actions/runner-images/iss
 and signed Ubuntu distribution packages (host Qt 6.10 family, exact installed
 versions in each log). CodeQL traces a fresh manual C++ build of the application,
 navigation library, navigation test and icon renderer. It checks first-party
-function extraction from all project's C++ translation units, reports actual
-SARIF rule/finding counts and severity, and waits for GitHub processing. PR
+function extraction from all project's C++ translation units, verifies actual evaluated security query result files and reports
+SARIF finding counts/severity (rule descriptors may be absent with zero findings), and waits for GitHub processing. PR
 upload uses GitHub's documented
 [pull_request exception](https://docs.github.com/en/code-security/reference/code-scanning/workflow-configuration-options)
 with contents:read; main/weekly only adds security-events:write. No
@@ -42,11 +42,11 @@ at source `61cbd9148c0635589fa90df23d1bad4df12a7971` resolved:
 - `runtime/org.kde.Platform/x86_64/6.12` commit `03b61ebf8fe621defc8368c736a75a8f2690f9b9e251080a9e33a39ff4783dd7`
 - `runtime/org.kde.Sdk/x86_64/6.12` commit `5cf4fed44bfcc5ee8ad6c23b9668011c8fabf072fe49d15fa3293a5d539220d7`
 
-That build used Flatpak 1.14.6 and SDK GNU C++ 16.2.0; it tested the actual
+The first security provenance job [164635608946](https://github.com/Izbhle/pdesktop/actions/runs/53165542166/job/164635608946) resolved the same two commits and measured Qt 6.12.1, WebEngine 6.140.1, Chromium 140.0.7339.264 and merged security level 158.0.8127.89, SDK CMake 4.4.5. The ordinary build used Flatpak 1.14.6 and SDK GNU C++ 16.2.0; it tested the actual
 installed permissions, renderer isolation and all three services, not native
 physical Plasma/GPU or logged-in accounts. Runtime refs roll forward; each
-Security provenance log records exact checkout, signed remote metadata and
-installed commits/support status, SDK CMake/Ninja/compiler, Qt/WebEngine and
+Security provenance log records exact checkout, fresh isolated official signed remote metadata and
+exact installed origin/ref/commit matches, support status, SDK CMake/Ninja/compiler, Qt/WebEngine and
 Chromium/merged security level via a version-only SDK probe. Compare actual
 ordinary installed build log's refs with that receipt; if they differ, do not
 infer that the probe describes the other runtime. No EOL status is accepted.
