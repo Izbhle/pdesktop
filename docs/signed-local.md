@@ -20,7 +20,7 @@ The proof uses an offline ephemeral cert-only primary and protected
 signing-only RSA subkey, imports only the protected signing subkey into an
 isolated GnuPG home, primes its agent through stdin, and signs app commits and
 summary with the official Flatpak commands. Separate wrong-key, unsigned
-commit, altered summary and corrupted required commit tests must fail, including
+commit, altered legacy plus indexed summary with mismatched signatures and corrupted required commit tests must fail, including
 a rejected update retaining the verified previous commit. No private-key data
 or passphrase appears in the served tree, logs, artifacts or enduring storage.
 

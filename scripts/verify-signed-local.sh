@@ -221,19 +221,36 @@ commitfile="objects/${new:0:2}/${new:2}.commit"
 sigfile="objects/${new:0:2}/${new:2}.commitmeta"
 test -s "$web/unsigned/$sigfile"
 rm "$web/unsigned/$sigfile"
-printf 'altered' >>"$web/altered/summary"
+# Flatpak 1.14 prefers signed indexed summaries; tampering only with
+# the legacy summary does not exercise the metadata actually consumed.
+# Substitute structurally valid but DIFFERENT metadata while retaining the
+# candidate signatures on both routes (including the digest-named index
+# signature). The valid original repos stay untouched.
+test -s "$prior/summary.idx" && test -s "$tmp/no-delta/summary.idx"
+if cmp -s "$prior/summary" "$tmp/no-delta/summary" || cmp -s "$prior/summary.idx" "$tmp/no-delta/summary.idx"; then exit 1; fi
+idx_old="$(sha256sum "$prior/summary.idx" | cut -d' ' -f1)"
+idx_new="$(sha256sum "$tmp/no-delta/summary.idx" | cut -d' ' -f1)"
+test -s "$tmp/no-delta/summaries/$idx_new.idx.sig"
+cp "$prior/summary" "$web/altered/summary"
+cp "$prior/summary.idx" "$web/altered/summary.idx"
+cp "$tmp/no-delta/summaries/$idx_new.idx.sig" "$web/altered/summaries/$idx_old.idx.sig"
+if [[ -f "$web/altered/summary.idx.sig" ]]; then
+  cp "$tmp/no-delta/summaries/$idx_new.idx.sig" "$web/altered/summary.idx.sig"
+fi
+echo 'Altered legacy and indexed summary metadata with mismatched candidate signatures.'
 for case in wrong unsigned altered; do
   client "$case"
   import="$tmp/public.gpg"; [[ "$case" != wrong ]] || import="$tmp/wrong.gpg"
   # remote-add may refuse the signed summary before install; both routes
   # must fail for a specific signature/key cause, never a missing runtime.
-  if flatpak remote-add --user --gpg-import="$import" "proof-$case" "$base/$case" >"$tmp/add.log" 2>&1; then
-    fail_with 'GPG|signature|public key|signatures' flatpak install --user --noninteractive -y --no-deps "proof-$case" "$ref"
+  if flatpak --verbose remote-add --user --gpg-import="$import" "proof-$case" "$base/$case" >"$tmp/add.log" 2>&1; then
+    fail_with 'GPG verification enabled, but no signatures|bad signature|cannot check signature|can.t check signature|public key not found|signature verification failed|invalid signature|no signatures found' flatpak --verbose install --user --noninteractive -y --no-deps "proof-$case" "$ref"
   else
-    cat "$tmp/add.log"; grep -Ei 'GPG|signature|public key|signatures' "$tmp/add.log"
+    cat "$tmp/add.log"; grep -Ei 'GPG verification enabled, but no signatures|bad signature|cannot check signature|can.t check signature|public key not found|signature verification failed|invalid signature|no signatures found' "$tmp/add.log"
   fi
   if flatpak info --user "$ref" >/dev/null 2>&1; then exit 1; fi
   printf 'Verified negative signature case: %s\n' "$case"
+  if [[ "$case" == altered ]]; then grep -E 'GET /altered/(summary|summaries/)' "$tmp/http.log"; fi
 done
 # Rejected update must retain verified prior commit. Switch completed copy
 # at the exact same HTTP URL only when clients are idle.
