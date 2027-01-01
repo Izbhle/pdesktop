@@ -51,3 +51,5 @@ flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixt
 flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-read "$nonce"
 flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-isolated "$nonce"
 flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-mail
+flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-router "$nonce"
+flatpak run --user --env=QT_QPA_PLATFORM=wayland "$app" --smoke-calendar

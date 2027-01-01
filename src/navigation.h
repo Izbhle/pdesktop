@@ -3,6 +3,17 @@
 #include <QUrl>
 
 namespace pdesktop {
-bool allowedMailNavigation(const QUrl &url);
+enum class Service { Mail, Calendar };
+enum class Route { Block, Stay, Mail, Calendar };
+struct ServiceDefinition {
+    Service service;
+    const char *label;
+    const char *host;
+    const char *fixtureHost;
+};
+const ServiceDefinition &definition(Service service);
+QUrl home(Service service, bool fixture);
+Route classify(Service source, const QUrl &url, bool fixture, bool mainFrame, bool userDirected);
+Service target(Route route);
 bool allowedFixtureNavigation(const QUrl &url);
 }
