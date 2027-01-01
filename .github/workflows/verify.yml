@@ -19,7 +19,7 @@ jobs:
       - name: Install local build and headless Wayland tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder weston dbus-x11 elfutils
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder weston dbus-x11 elfutils python3-dbus python3-gi
           flatpak --version
           flatpak-builder --version
       - name: Build, run CTest, install and verify real application
