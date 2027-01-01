@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Test-store source validation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  validate-disabled:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Test inert release gate without secrets or network
+        run: |
+          for f in release/test-store-*.sh; do bash -n "$f"; done
+          python3 -m unittest discover -s release -p 'test_gate.py' -v

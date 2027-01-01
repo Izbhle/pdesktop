@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import copy
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from test_store_gate import *
+from test_store_artifact import inventory,archive,extract,validate_shape
+
+ROOT=Path(__file__).resolve().parents[1]
+TRUST=json.loads((ROOT/"release/test-store-trust.json").read_text())
+BODY="\n".join(("PDesktop test release request v1","Tag: v0.1.0","Source: "+"a"*40,"PR: 19","Review: 123","Head: "+"b"*40,"Ordinary: 31","Security: 32","Signed-proof: 33","Release-validation: 34","Prior-receipt: none"))
+AT="2027-01-01T22:00:00Z"
+EARLIER="2027-01-01T21:00:00Z"
+
+class GateTests(unittest.TestCase):
+    def setUp(self):
+        # Synthetic unit fixtures only; no durable identity, cert or live requests.
+        self.trust={**TRUST,"release_issue_id":1234,"release_issue_number":99,"enabled":True}
+        self.repo={"id":1520474093,"owner":{"id":5260595},"full_name":"Izbhle/pdesktop","default_branch":"main"}
+        self.actor={"type":"User","id":5260595}
+        url="https://api.github.com/repos/Izbhle/pdesktop/issues/99"
+        self.issue={"id":1234,"number":99,"state":"open","url":url,"user":self.actor}
+        self.comment={"id":1000,"issue_url":url,"user":self.actor,"author_association":"OWNER","created_at":AT,"updated_at":AT,"body":BODY}
+        self.admitted=request(self.trust,self.repo,self.issue,self.comment,1000)
+        self.pr={"number":19,"merged":True,"merge_commit_sha":"a"*40,"head":{"sha":"b"*40,"repo":{"id":1520474093}},"base":{"ref":"main","repo":{"id":1520474093}},"merged_at":EARLIER}
+        self.review={"id":123,"commit_id":"b"*40,"state":"COMMENTED","user":self.actor,"body":"PDesktop independent verdict: APPROVE\nHead: "+"b"*40,"submitted_at":EARLIER}
+        self.runs={key:{"id":self.admitted[key],"name":name,"path":WORKFLOW_PATHS[key],"run_attempt":1,"head_sha":"a"*40,"head_branch":"main","event":"push","status":"completed","conclusion":"success","repository":{"id":1520474093},"head_repository":{"id":1520474093},"updated_at":EARLIER} for key,name in WORKFLOWS.items()}
+    def assert_source(self):
+        source(self.admitted,"a"*40,self.pr,self.review,"identical",self.runs,"0.1.0","c"*40,"c"*40)
+    def test_inert_exact_default(self):
+        with self.assertRaisesRegex(Denied,"disabled"): require_enabled(TRUST)
+        self.assertIs(TRUST["enabled"],False)
+        self.assertIsNone(TRUST["release_issue_number"])
+        self.assertIsNone(TRUST["release_issue_id"])
+        self.assertIs(TRUST["initial_pages_absence_verified"],False)
+        self.assertEqual(TRUST["expected_test_url"],"https://izbhle.github.io/pdesktop/")
+    def test_valid_synthetic_request_and_source(self):
+        self.assert_source()
+        prior(self.admitted,{"state":"absent"})
+    def test_bad_grammar(self):
+        for body in (BODY+"\n",BODY+"\nrun now",BODY.replace("v0.1.0","v0.1.0-rc.1"),BODY.replace("v0.1.0","v00.1.0"),BODY.replace("PR: 19","PR: -19"),BODY.replace("Source: "+"a"*40,"Source: $(echo bad)")):
+            with self.subTest(body=body),self.assertRaises(Denied): parse(body)
+    def test_wrong_owner_and_edited_comment(self):
+        for patch in ({"user":{"id":999,"type":"User"}},{"user":{"id":5260595,"type":"Bot"}},{"updated_at":"2027-01-01T22:00:01Z"},{"issue_url":"https://api.github.com/repos/Izbhle/pdesktop/issues/98"},{"id":1001}):
+            with self.subTest(patch=patch),self.assertRaises(Denied): request(self.trust,self.repo,self.issue,{**self.comment,**patch},1000)
+    def test_wrong_repo_and_issue(self):
+        for repo,issue in (({**self.repo,"id":2},self.issue),(self.repo,{**self.issue,"id":8}),(self.repo,{**self.issue,"pull_request":{}}),(self.repo,{**self.issue,"state":"closed"})):
+            with self.assertRaises(Denied): request(self.trust,repo,issue,self.comment,1000)
+    def test_tag_and_tree(self):
+        for tag,tree,relation in (("d"*40,"c"*40,"identical"),("a"*40,"d"*40,"identical"),("a"*40,"c"*40,"diverged"),("a"*40,"c"*40,"ahead")):
+            with self.assertRaises(Denied): source(self.admitted,tag,self.pr,self.review,relation,self.runs,"0.1.0","c"*40,tree)
+    def test_review_and_ci(self):
+        for rev in ({**self.review,"body":"REQUEST CHANGES"},{**self.review,"body":"I cannot APPROVE"},{**self.review,"body":"PDesktop independent verdict: APPROVE\nHead: "+"a"*40},{"id":123,"commit_id":"e"*40,"state":"APPROVED","user":self.actor,"body":"APPROVE"}):
+            with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,rev,"identical",self.runs,"0.1.0","c"*40,"c"*40)
+        for key in WORKFLOWS:
+            for patch in ({"conclusion":"failure"},{"run_attempt":2},{"path":"wrong.yml"},{"head_sha":"e"*40},{"event":"pull_request"},{"updated_at":"2027-01-02T00:00:00Z"}):
+                runs=copy.deepcopy(self.runs);runs[key].update(patch)
+                with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,self.review,"identical",runs,"0.1.0","c"*40,"c"*40)
+    def test_stale_replay_and_prior(self):
+        receipt={"tag":"v0.0.9","environment":"test","repository_id":1520474093,"request_id":999,"requested_at":EARLIER}
+        live={"state":"verified","sha256":"d"*64,"receipt":receipt}
+        with self.assertRaises(Denied): prior(self.admitted,live)
+        admitted={**self.admitted,"prior":"d"*64}
+        prior(admitted,live)
+        for patch in ({"tag":"v0.1.0"},{"request_id":1000},{"requested_at":AT},{"environment":"production"}):
+            with self.assertRaises(Denied): prior(admitted,{**live,"receipt":{**receipt,**patch}})
+        with self.assertRaises(Denied): prior(self.admitted,{"state":"unknown"})
+        with self.assertRaises(Denied): prior(admitted,{"state":"absent"})
+    def test_inert_workflow_shape(self):
+        text=(ROOT/".github/workflows/test-store-release.yml").read_text()
+        self.assertNotIn("pull_request_target",text)
+        self.assertNotIn("issue_comment:",text)
+        self.assertNotIn("push:",text)
+        self.assertNotIn("pull_request:",text)
+        self.assertIn("  workflow_dispatch:",text)
+        jobs=re.findall(r"^  ([a-z]+):\n    if: \$\{\{ false \}\}$",text,re.M)
+        self.assertEqual(jobs,["admit","build","sign","test","revalidate","deploy","live"])
+        self.assertEqual(text.count("secrets."),2)
+        self.assertIn("environment: pdesktop-test-signing",text)
+        for line in text.splitlines():
+            if "uses: " in line: self.assertRegex(line,r"uses: actions/[a-z-]+@[0-9a-f]{40}(?: |$)")
+        self.assertIn("cancel-in-progress: false",text)
+        self.assertEqual(text.count("pages: write"),1)
+        self.assertEqual(text.count("id-token: write"),1)
+    def test_archive_roundtrip_and_rejections(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"source"; root.mkdir(); (root/"payload").write_text("synthetic")
+            packed=Path(tmp)/"archive.tar.gz"; sha=archive(root,packed)
+            self.assertEqual(extract(packed,Path(tmp)/"dest",sha),inventory(root))
+            with self.assertRaises(Denied): extract(packed,Path(tmp)/"bad","e"*64)
+            (root/"link").symlink_to("payload")
+            with self.assertRaises(Denied): inventory(root)
+    def test_transfer_shape_rejects_unexpected_and_remote_config(self):
+        # Synthetic structure (not a functioning repository/signature).
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"transfer"; repo=root/"repo"; repo.mkdir(parents=True)
+            commit="a"*64
+            ref=repo/"refs/heads/app/io.github.izbhle.pdesktop.Dev/x86_64/test"
+            ref.parent.mkdir(parents=True); ref.write_text(commit+"\n")
+            obj=repo/"objects/aa"/("a"*62+".commit")
+            obj.parent.mkdir(parents=True); obj.write_text("synthetic")
+            (repo/"summary").write_text("synthetic"); (repo/"summary.idx").write_text("synthetic")
+            config=repo/"config"; config.write_text("[core]\nrepo_version=1\nmode=archive-z2\n")
+            (root/"payload.json").write_text("{}"); (root/"build.json").write_text("{}")
+            self.assertEqual(validate_shape(root,"transfer"),commit)
+            (repo/"unexpected.txt").write_text("synthetic")
+            with self.assertRaises(Denied): validate_shape(root,"transfer")
+            (repo/"unexpected.txt").unlink()
+            (root/"unexpected.txt").write_text("synthetic")
+            with self.assertRaises(Denied): validate_shape(root,"transfer")
+            (root/"unexpected.txt").unlink()
+            config.write_text("[core]\nrepo_version=1\nmode=archive-z2\n[remote \"unknown\"]\nurl=https://example.invalid\n")
+            with self.assertRaises(Denied): validate_shape(root,"transfer")
+    def test_public_pin_is_all_or_none(self):
+        pins=[TRUST.get(k) for k in ("public_certificate","primary_fingerprint","signing_subkey_fingerprint","public_certificate_sha256")]
+        self.assertTrue(all(x is None for x in pins) or all(x is not None for x in pins))
+        if all(x is not None for x in pins):
+            from test_store_public import validate_public
+            with tempfile.TemporaryDirectory() as home:
+                validate_public(TRUST,ROOT/TRUST["public_certificate"],home)
+
+if __name__=="__main__": unittest.main()
