@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "enabled": false,
+  "repository": "Izbhle/pdesktop",
+  "repository_id": 1520474093,
+  "owner_id": 5260595,
+  "branch": "main",
+  "expected_test_url": "https://izbhle.github.io/pdesktop/",
+  "app_ref": "app/io.github.izbhle.pdesktop.Dev/x86_64/test",
+  "release_issue_number": null,
+  "release_issue_id": null,
+  "public_certificate": null,
+  "primary_fingerprint": null,
+  "signing_subkey_fingerprint": null
+}

@@ -1,0 +1,230 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# INERT SOURCE PREPARATION. Do not remove any literal-false gates without
+# independently assessed activation and scoped owner authorization.
+name: Disabled PDesktop test-store release
+on:
+  workflow_dispatch:
+    inputs:
+      request_comment_id:
+        description: Exact canonical owner release-request comment ID (future activation only)
+        required: true
+        type: string
+permissions: {}
+concurrency:
+  group: pdesktop-test-store-release
+  cancel-in-progress: false
+jobs:
+  admit:
+    if: ${{ false }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+    outputs:
+      source: ${{ steps.request.outputs.source }}
+      tag: ${{ steps.request.outputs.tag }}
+      control_sha: ${{ steps.request.outputs.control_sha }}
+      request_id: ${{ steps.request.outputs.request_id }}
+      admission_id: ${{ steps.receipt.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate exact owner request and selected immutable revision
+        id: request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_COMMENT_ID: ${{ inputs.request_comment_id }}
+          ADMISSION_RECEIPT: ${{ runner.temp }}/admission.json
+        run: python3 release/test_store_admit.py
+      - id: receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: admission
+          path: ${{ runner.temp }}/admission.json
+          retention-days: 1
+          if-no-files-found: error
+  build:
+    if: ${{ false }}
+    needs: admit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      payload_id: ${{ steps.payload.outputs.artifact-id }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit.outputs.source }}
+          persist-credentials: false
+      - name: Install official distribution tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree dbus-x11 appstream desktop-file-utils
+      - name: Export exact source once
+        id: build
+        env:
+          EXPECTED_SOURCE: ${{ needs.admit.outputs.source }}
+          TRANSFER_ARCHIVE: ${{ runner.temp }}/unsigned.tar.gz
+        run: dbus-run-session -- bash release/test-store-build.sh
+      - id: payload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-payload
+          path: ${{ runner.temp }}/unsigned.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+  sign:
+    if: ${{ false }}
+    needs: [admit, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: pdesktop-test-signing
+    permissions:
+      contents: read
+    outputs:
+      signed_id: ${{ steps.signed.outputs.artifact-id }}
+      digest: ${{ steps.sign.outputs.digest }}
+    steps:
+      # Trusted control revision, NEVER execute build candidate source here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit.outputs.control_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.admit.outputs.admission_id }}
+          path: ${{ runner.temp }}/admission
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.payload_id }}
+          path: ${{ runner.temp }}/payload
+      - name: Install official signing tools before secret exposure
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak ostree gnupg
+      - name: Sign immutable app commit, summary/index and release receipt
+        id: sign
+        env:
+          CONTROL_SHA: ${{ needs.admit.outputs.control_sha }}
+          ADMISSION_RECEIPT: ${{ runner.temp }}/admission/admission.json
+          TRANSFER_ARCHIVE: ${{ runner.temp }}/payload/unsigned.tar.gz
+          TRANSFER_DIGEST: ${{ needs.build.outputs.digest }}
+          SIGNED_ARCHIVE: ${{ runner.temp }}/signed.tar.gz
+          PDESKTOP_TEST_SIGNING_SUBKEY: ${{ secrets.PDESKTOP_TEST_SIGNING_SUBKEY }}
+          PDESKTOP_TEST_SIGNING_PASSPHRASE: ${{ secrets.PDESKTOP_TEST_SIGNING_PASSPHRASE }}
+        run: bash release/test-store-sign.sh
+      - id: signed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-site
+          path: ${{ runner.temp }}/signed.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+  test:
+    if: ${{ false }}
+    needs: [admit, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      receipt_digest: ${{ steps.verify.outputs.receipt_digest }}
+      signature_digest: ${{ steps.verify.outputs.signature_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit.outputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.admit.outputs.admission_id }}
+          path: ${{ runner.temp }}/admission
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign.outputs.signed_id }}
+          path: ${{ runner.temp }}/signed
+      - name: Install official executable verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak weston dbus-x11 elfutils python3-dbus python3-gi ostree gnupg
+      - name: Verify the exact signed HTTP-installed candidate without rebuilding
+        id: verify
+        env:
+          EXPECTED_SOURCE: ${{ needs.admit.outputs.source }}
+          ADMISSION_RECEIPT: ${{ runner.temp }}/admission/admission.json
+          SIGNED_ARCHIVE: ${{ runner.temp }}/signed/signed.tar.gz
+          SIGNED_DIGEST: ${{ needs.sign.outputs.digest }}
+          ACCEPTED_SITE: ${{ runner.temp }}/accepted-site
+        run: dbus-run-session -- bash release/test-store-test.sh
+      - name: Transfer exact accepted site only (future activation)
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/accepted-site
+          retention-days: 1
+  revalidate:
+    if: ${{ false }}
+    needs: [admit, test]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit.outputs.control_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.admit.outputs.admission_id }}
+          path: ${{ runner.temp }}/prior-admission
+      - name: Revalidate same request/tag/source/prior before deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_COMMENT_ID: ${{ needs.admit.outputs.request_id }}
+          ADMISSION_RECEIPT: ${{ runner.temp }}/revalidated.json
+        run: |
+          python3 release/test_store_admit.py
+          cmp "$RUNNER_TEMP/prior-admission/admission.json" "$RUNNER_TEMP/revalidated.json"
+  deploy:
+    if: ${{ false }}
+    needs: [admit, test, revalidate]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Publish previously accepted Pages artifact only (future activation)
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+  live:
+    if: ${{ false }}
+    needs: [admit, test, deploy]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admit.outputs.control_sha }}
+          persist-credentials: false
+      - name: Verify live HTTPS receipt and all exact accepted bytes
+        env:
+          EXPECTED_SOURCE: ${{ needs.admit.outputs.source }}
+          EXPECTED_RECEIPT_DIGEST: ${{ needs.test.outputs.receipt_digest }}
+          EXPECTED_SIGNATURE_DIGEST: ${{ needs.test.outputs.signature_digest }}
+        run: python3 release/test_store_live.py

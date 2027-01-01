@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Fail-closed request and exact reviewed-revision gate; no mutation API."""
+import datetime as dt
+import json
+import re
+from pathlib import Path
+
+class Denied(ValueError):
+    pass
+
+def need(value, reason):
+    if not value:
+        raise Denied(reason)
+
+SHA = r"[0-9a-f]{40}"
+DIGEST = r"[0-9a-f]{64}"
+NUM = r"[1-9][0-9]{0,15}"
+TAG = r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
+GRAMMAR = re.compile(
+    rf"PDesktop test release request v1\nTag: (?P<tag>{TAG})\n"
+    rf"Source: (?P<source>{SHA})\nPR: (?P<pr>{NUM})\n"
+    rf"Review: (?P<review>{NUM})\nHead: (?P<head>{SHA})\n"
+    rf"Ordinary: (?P<ordinary>{NUM})\nSecurity: (?P<security>{NUM})\n"
+    rf"Signed-proof: (?P<signed>{NUM})\nRelease-validation: (?P<validation>{NUM})\n"
+    rf"Prior-receipt: (?P<prior>none|{DIGEST})"
+)
+WORKFLOWS = {
+    "ordinary": "Verify development baseline",
+    "security": "Security",
+    "signed": "Signed local Flatpak proof",
+    "validation": "Test-store source validation",
+}
+def positive(value):
+    return type(value) is int and 0 < value <= 9007199254740991
+
+def parse(body):
+    need(type(body) is str, "request body invalid")
+    match = GRAMMAR.fullmatch(body)
+    need(match, "request grammar rejected")
+    result = match.groupdict()
+    for key in ("pr", "review", *WORKFLOWS):
+        result[key] = int(result[key])
+        need(positive(result[key]), "request ID invalid")
+    return result
+
+def version(tag):
+    need(type(tag) is str and re.fullmatch(TAG, tag), "regular tag required")
+    return tuple(map(int, tag[1:].split(".")))
+
+def time(value):
+    need(type(value) is str and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value), "timestamp invalid")
+    try:
+        return dt.datetime.fromisoformat(value.replace("Z","+00:00"))
+    except ValueError as exc:
+        raise Denied("timestamp invalid") from exc
+
+def identity(trust, repo):
+    need(repo.get("id") == trust["repository_id"] == 1520474093, "repository ID mismatch")
+    need(repo.get("owner",{}).get("id") == trust["owner_id"] == 5260595, "owner ID mismatch")
+    need(repo.get("full_name") == trust["repository"] == "Izbhle/pdesktop", "repository mismatch")
+    need(repo.get("default_branch") == trust["branch"] == "main", "default branch mismatch")
+
+def actor(trust, value):
+    return value.get("type") == "User" and value.get("id") == trust["owner_id"]
+
+def require_enabled(trust):
+    need(trust.get("schema") == 1 and trust.get("enabled") is True, "test distribution disabled")
+    need(positive(trust.get("release_issue_number")) and positive(trust.get("release_issue_id")), "release issue not activated")
+    for key in ("primary_fingerprint","signing_subkey_fingerprint"):
+        need(type(trust.get(key)) is str and re.fullmatch(r"[A-F0-9]{40}", trust[key]), "untrusted certificate pin")
+    need(trust["primary_fingerprint"] != trust["signing_subkey_fingerprint"], "separate signing subkey required")
+    need(trust.get("public_certificate") == "release/pdesktop-test-public.asc", "certificate not pinned")
+    need(trust.get("expected_test_url") == "https://izbhle.github.io/pdesktop/", "unexpected test host")
+    need(trust.get("app_ref") == "app/io.github.izbhle.pdesktop.Dev/x86_64/test", "unexpected app ref")
+
+def request(trust, repo, issue, comment, requested_id):
+    identity(trust, repo)
+    need(positive(requested_id) and comment.get("id") == requested_id, "comment ID mismatch")
+    need(issue.get("id") == trust["release_issue_id"] and issue.get("number") == trust["release_issue_number"], "release issue mismatch")
+    need("pull_request" not in issue and issue.get("state") == "open" and actor(trust,issue.get("user",{})), "release issue not admitted")
+    expected = f"https://api.github.com/repos/{trust['repository']}/issues/{issue['number']}"
+    need(issue.get("url") == expected and comment.get("issue_url") == expected, "comment parent mismatch")
+    need(actor(trust,comment.get("user",{})) and comment.get("author_association") == "OWNER", "not canonical owner request")
+    need(comment.get("created_at") == comment.get("updated_at"), "edited request rejected")
+    result = parse(comment.get("body"))
+    result["request_id"] = requested_id
+    result["requested_at"] = comment["created_at"]
+    time(result["requested_at"])
+    return result
+
+def source(admitted, tag_sha, pr, review, main_relation, runs, app_version, head_tree, source_tree):
+    need(tag_sha == admitted["source"], "tag source mismatch")
+    need(version(admitted["tag"]) == tuple(map(int,app_version.split("."))), "AppStream version mismatch")
+    need(pr.get("number") == admitted["pr"] and pr.get("merged") is True, "source PR not merged")
+    need(pr.get("merge_commit_sha") == admitted["source"], "source is not exact merge")
+    need(pr.get("head",{}).get("sha") == admitted["head"] and pr.get("base",{}).get("ref") == "main", "reviewed head/base mismatch")
+    need(pr.get("base",{}).get("repo",{}).get("id") == 1520474093 and pr.get("head",{}).get("repo",{}).get("id") == 1520474093, "PR repository mismatch")
+    need(source_tree == head_tree and re.fullmatch(SHA, source_tree), "merged tree differs from reviewed source")
+    need(review.get("id") == admitted["review"] and review.get("commit_id") == admitted["head"], "review does not bind head")
+    # Canonical independent direct review is separately verified by coordinator;
+    # GitHub's shared authenticated account may record the exact verdict COMMENT.
+    need(review.get("state") in ("APPROVED","COMMENTED") and review.get("user",{}).get("id") == 5260595, "review anchor invalid")
+    need(re.search(r"\bAPPROVE\b", review.get("body") or "") and not re.search(r"REQUEST CHANGES|WITHHELD|DO NOT MERGE", review.get("body") or "",re.I), "review verdict not approval")
+    need(time(pr["merged_at"]) <= time(admitted["requested_at"]) and time(review["submitted_at"]) <= time(pr["merged_at"]), "review/merge ordering mismatch")
+    need(main_relation in ("identical","ahead"), "source not in current main")
+    for name in WORKFLOWS:
+        run = runs.get(name,{})
+        need(run.get("id") == admitted[name] and run.get("name") == WORKFLOWS[name], "required run mismatch")
+        need(run.get("head_sha") == admitted["source"] and run.get("head_branch") == "main" and run.get("event") == "push", "required run not exact main")
+        need(run.get("status") == "completed" and run.get("conclusion") == "success", "required run failed or missing")
+        need(run.get("repository",{}).get("id") == 1520474093 and run.get("head_repository",{}).get("id") == 1520474093, "run repository mismatch")
+        need(time(run["updated_at"]) <= time(admitted["requested_at"]), "request predates required evidence")
+
+def prior(admitted, live):
+    # live is derived only after authenticated HTTPS + pinned-certificate
+    # signature validation; absent must mean exact 404 on receipt and signature.
+    need(type(live) is dict, "unknown prior state")
+    if live.get("state") == "absent":
+        need(admitted["prior"] == "none", "first request prior mismatch")
+        need(admitted["tag"] == "v0.1.0", "initial test version mismatch")
+        return
+    need(live.get("state") == "verified", "prior receipt not verified")
+    receipt=live.get("receipt",{})
+    need(admitted["prior"] == live.get("sha256") and re.fullmatch(DIGEST,admitted["prior"]), "stale prior receipt")
+    need(receipt.get("environment") == "test" and receipt.get("repository_id") == 1520474093, "prior receipt scope mismatch")
+    need(receipt.get("tag") != admitted["tag"] and version(admitted["tag"]) > version(receipt["tag"]), "duplicate or non-increasing tag")
+    need(positive(receipt.get("request_id")) and admitted["request_id"] > receipt["request_id"], "duplicate or replayed request")
+    need(time(admitted["requested_at"]) > time(receipt["requested_at"]), "stale request")

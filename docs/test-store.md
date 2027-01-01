@@ -1,0 +1,107 @@
+# First PDesktop test store preparation (disabled)
+
+Version 0.1.0 is the planned first regular development test version, not an
+existing release. The expected GitHub Pages project URL is
+`https://izbhle.github.io/pdesktop/` (not activated or verified live). The
+existing development app ref is `app/io.github.izbhle.pdesktop.Dev/x86_64/test`.
+No official Flathub catalog submission, production deployment, or runtime
+mirroring. The genuine Mail, Calendar and Lumo baseline remains unchanged.
+
+## Inert source and authority boundary
+
+`release/test-store-trust.json` is disabled. Its intended URL is not authority.
+The staged workflow contains **literal false gates on every job**, only a
+future manual dispatch trigger, no tag/push/comment/PR release trigger and no
+actual tag creation, credential, upload, or Pages setting change. The
+read-only source validation workflow executes deterministic rejection tests on
+PR/main. Final trust configuration requires the actual owner public-only
+certificate and full primary/signing-subkey fingerprints, independent
+validation and an assessed staged profile. No fake or reusable proof key.
+
+A separately authorized activation must review the exact control workflow,
+configure the signing environment, pin the approved release issue identity,
+enable the guard, and replace the literal-false gates with assessed dependency
+conditions. No actual deployment or secret handling is authorized by this
+source preparation. Future tag creation is distinct from deployment and
+must never move/overwrite a tag. Use one immutable regular version tag.
+The first store accepts only a verified absent receipt and v0.1.0; it
+refuses an existing store, even with a valid prior receipt, until a separately
+assessed retention/update publication path is prepared.
+
+## Future request and proof
+
+A canonical unedited owner-authored comment on the specifically activated
+release issue supplies the exact grammar (one line per field, without a
+trailing newline):
+
+```text
+PDesktop test release request v1
+Tag: v0.1.0
+Source: <exact merged source SHA>
+PR: <source pull request number>
+Review: <exact independent review anchor ID>
+Head: <exact reviewed PR head SHA>
+Ordinary: <exact main Verify development baseline run ID>
+Security: <exact main Security run ID>
+Signed-proof: <exact main Signed local Flatpak proof run ID>
+Release-validation: <exact main Test-store source validation run ID>
+Prior-receipt: none
+```
+
+A future dispatch uses only its comment ID. Admission verifies owner/repository
+numeric identity and parent/author, grammar, unedited chronology, immutable tag
+resolution, exact reviewed merge and tree, independent review anchor, four
+successful exact main CI runs predating request, source on main and app version.
+The coordinator verifies independent Reviewer evidence and actual applicable
+authority; a GitHub COMMENT alone does not establish a separate human reviewer.
+Request, tag, source and signed prior receipt are revalidated before publish,
+with serialized non-canceling release concurrency and stale/replay/duplicate
+rejection. A missing/nonverified prior state is not accepted except verified
+404 on both anticipated first-store receipt endpoints.
+
+## Future separate jobs
+
+1. Secret-free build: exact source, official signed Flathub runtime/SDK refs
+   and commits, build once and immutable app commit/payload receipt. Separate
+   digest-verified regular-file transfer, no runtime mirroring.
+2. Signing-only, trusted control checkout: protected signing-only subkey
+   imported into isolated GnuPG home, exact primary/subkey fingerprints and
+   unavailable primary verified, agent passphrase via stdin, no candidate
+   execution. Owner creates the cert-only primary and protected signing subkey
+   locally. Owner retains primary and supplies only public cert/fingerprints;
+   in the separately authorized setup owner uploads armored protected subkey
+   to `PDESKTOP_TEST_SIGNING_SUBKEY` and passphrase separately to
+   `PDESKTOP_TEST_SIGNING_PASSPHRASE` in `pdesktop-test-signing`.
+   No private material in chat, logs, repo, artifacts or served tree.
+   Sign exact existing app commit (detached, no rebuild), signed summary/index
+   and signed release receipt. Delete temp keyring/agent.
+3. Secret-free test: exact signed archive, pinned receipt signature, complete
+   regular-file digests, descriptors, verified local HTTP install with
+   independent expected public key, app commit/runtime/payload, actual installed
+   permissions, renderer and every existing fixture and three-service smoke.
+   Transfer only the unchanged accepted tree to the later Pages job.
+4. Read-only revalidation then separately authorized Pages deploy job with
+   scoped pages:write/id-token:write, no signing secret, no rebuild. Live
+   HTTPS verification compares signed receipt/signature and every exact
+   accepted path's size/digest. No automatic production promotion or bypass.
+   An actual failure is not acceptance, and rollback/revocation require
+   separately assessed authority.
+
+All staged release actions are pinned to full official upstream tag commits,
+including checkout v7.0.1, upload-artifact v7.0.2, download-artifact v8.0.2,
+upload-pages-artifact v5.0.1 and deploy-pages v5.0.1. Source validation is
+contents:read, no private secret. The first-store size bound is 100 MB,
+conservative relative to GitHub Pages documented 1 GB published site,
+100 GB soft monthly bandwidth, and 10 minute deployment timeout.
+Static layout `.nojekyll`, `pdesktop-test.flatpakrepo`,
+`pdesktop-test.flatpakref`, `repo/`, payload/receipt/signature. The
+actual local proof #16 measured sub-megabyte repository and real delta fetch;
+its ephemeral keys never become real trust. Real updated-version retention
+must include exact previous signed objects, bounded history/prune/delta
+evidence and a tested rejected-update/rollback path. No symlinks/hardlinks
+or private files, no rebuild after acceptance. See [local signed proof](signed-local.md)
+and [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits).
+
+This source-stage work does not establish actual GitHub Pages availability,
+durable signing secret setup, real Plasma/Discover, owner-device/login/SSO,
+real notification delivery, Lumo conversation or attachments.

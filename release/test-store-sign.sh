@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Future signing-only job. Never execute the candidate or expose private data.
+set -euo pipefail
+umask 077
+export LC_ALL=C
+test "${GITHUB_ACTIONS:-}" = true
+test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
+python3 - <<'PY'
+import sys,json
+sys.path.insert(0,"release")
+from test_store_gate import require_enabled
+require_enabled(json.load(open("release/test-store-trust.json")))
+PY
+test "$(git rev-parse HEAD)" = "$CONTROL_SHA"
+tmp="$(mktemp -d)"
+export GNUPGHOME="$tmp/keyring"
+mkdir -m 700 "$GNUPGHOME"
+cleanup() { gpgconf --kill all || true; rm -rf "$tmp"; }
+trap cleanup EXIT
+python3 release/test_store_artifact.py extract "$TRANSFER_ARCHIVE" "$tmp/input" "$TRANSFER_DIGEST" >/dev/null
+python3 - "$tmp/input/build.json" "$ADMISSION_RECEIPT" <<'PY'
+import json,sys
+from pathlib import Path
+build,admitted=[json.loads(Path(p).read_text()) for p in sys.argv[1:]]
+assert build["source"]==admitted["source"]
+assert admitted["prior"]=="none"
+PY
+cert=release/pdesktop-test-public.asc
+primary="$(python3 -c 'import json;print(json.load(open("release/test-store-trust.json"))["primary_fingerprint"])')"
+subkey="$(python3 -c 'import json;print(json.load(open("release/test-store-trust.json"))["signing_subkey_fingerprint"])')"
+# Check public-only cert and full fingerprints before using the protected
+# secret, which is available only in the separately scoped future job.
+python3 release/test_store_public.py
+: "${PDESKTOP_TEST_SIGNING_SUBKEY:?missing signing subkey}" "${PDESKTOP_TEST_SIGNING_PASSPHRASE:?missing passphrase}"
+printf '%s\n' "$PDESKTOP_TEST_SIGNING_SUBKEY" >"$tmp/subkey.asc"
+grep -q '^-----BEGIN PGP PRIVATE KEY BLOCK-----$' "$tmp/subkey.asc"
+# Require a protected secret-subkey packet; do not print packet contents.
+gpg --batch --list-packets "$tmp/subkey.asc" >"$tmp/packets" 2>/dev/null
+grep -q ':secret sub key packet:' "$tmp/packets"
+grep -Ei 'iter\+salt S2K|protected|protect count' "$tmp/packets" >/dev/null
+rm "$tmp/packets"
+printf 'allow-preset-passphrase\n' >"$GNUPGHOME/gpg-agent.conf"
+gpg --batch --pinentry-mode loopback --passphrase-fd 3 --import "$tmp/subkey.asc" 3<<<"$PDESKTOP_TEST_SIGNING_PASSPHRASE"
+rm "$tmp/subkey.asc"
+gpg --batch --with-colons --with-keygrip --list-secret-keys "$primary" >"$tmp/keys"
+python3 - "$tmp/keys" "$primary" "$subkey" <<'PY'
+import sys
+rows=[line.split(":") for line in open(sys.argv[1]).read().splitlines()]
+sec=[r for r in rows if r[0]=="sec"]
+ssb=[r for r in rows if r[0]=="ssb"]
+fpr=[r[9] for r in rows if r[0]=="fpr"]
+assert len(sec)==len(ssb)==1 and sec[0][14]=="#" and ssb[0][14]=="+"
+assert fpr==sys.argv[2:]
+PY
+grip="$(awk -F: '$1=="ssb"{subkey=1} $1=="grp"&&subkey{print $10;subkey=0}' "$tmp/keys")"
+[[ "$grip" =~ ^[0-9A-F]{40}$ ]]
+gpgconf --launch gpg-agent
+preset="$(gpgconf --list-dirs libexecdir)/gpg-preset-passphrase"
+test -x "$preset"
+"$preset" --preset "$grip" <<<"$PDESKTOP_TEST_SIGNING_PASSPHRASE"
+unset PDESKTOP_TEST_SIGNING_SUBKEY PDESKTOP_TEST_SIGNING_PASSPHRASE
+rm "$tmp/keys"
+# Only public trust leaves this process, no candidate execution.
+gpg --batch --dearmor <"$cert" >"$tmp/public.gpg"
+app=io.github.izbhle.pdesktop.Dev
+ref="app/$app/x86_64/test"
+commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$tmp/input/build.json")"
+test "$(ostree --repo="$tmp/input/repo" rev-parse "$ref")" = "$commit"
+# Detached signature does not change the immutable app commit.
+flatpak build-sign --gpg-sign="$primary" --gpg-homedir="$GNUPGHOME" "$tmp/input/repo" "$app" test
+flatpak build-update-repo --generate-static-deltas --static-delta-jobs=2 --gpg-sign="$primary" --gpg-homedir="$GNUPGHOME" "$tmp/input/repo"
+test "$(ostree --repo="$tmp/input/repo" rev-parse "$ref")" = "$commit"
+test -s "$tmp/input/repo/summary.sig" && test -s "$tmp/input/repo/summary.idx"
+mkdir "$tmp/site"
+cp -a --no-preserve=links "$tmp/input/repo" "$tmp/site/repo"
+cp "$tmp/input/payload.json" "$tmp/site/payload.json"
+touch "$tmp/site/.nojekyll"
+url=https://izbhle.github.io/pdesktop/repo/
+key="$(base64 -w0 "$tmp/public.gpg")"
+cat >"$tmp/site/pdesktop-test.flatpakrepo" <<EOF
+[Flatpak Repo]
+Version=1
+Title=PDesktop test (independent)
+Url=$url
+DefaultBranch=test
+GPGKey=$key
+EOF
+cat >"$tmp/site/pdesktop-test.flatpakref" <<EOF
+[Flatpak Ref]
+Version=1
+Title=PDesktop test (independent)
+Name=$app
+Branch=test
+Url=$url
+IsRuntime=false
+SuggestRemoteName=pdesktop-test
+RuntimeRepo=https://flathub.org/repo/flathub.flatpakrepo
+GPGKey=$key
+EOF
+python3 - "$tmp/site" "$tmp/input/build.json" "$ADMISSION_RECEIPT" <<'PY'
+import json,sys
+from pathlib import Path
+sys.path.insert(0,"release")
+from test_store_artifact import inventory,digest
+site=Path(sys.argv[1])
+build,admitted=[json.loads(Path(p).read_text()) for p in sys.argv[2:]]
+receipt={"schema":1,"environment":"test","repository_id":1520474093,
+         **admitted,**build,"payload_digest":digest(site/"payload.json"),"files":inventory(site)}
+(site/"release-receipt.json").write_text(json.dumps(receipt,sort_keys=True)+"\n")
+PY
+gpg --batch --local-user "$subkey!" --detach-sign --output "$tmp/site/release-receipt.json.sig" "$tmp/site/release-receipt.json"
+python3 - "$tmp/site" <<'PY'
+import json,sys
+from pathlib import Path
+sys.path.insert(0,"release")
+from test_store_public import verify_signature
+site=Path(sys.argv[1]); trust=json.load(open("release/test-store-trust.json"))
+verify_signature(trust,Path(trust["public_certificate"]),site/"release-receipt.json.sig",site/"release-receipt.json")
+PY
+digest="$(python3 release/test_store_artifact.py archive "$tmp/site" "$SIGNED_ARCHIVE")"
+printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
+echo "Exact signed app commit: $commit; signed site transfer digest: $digest"
