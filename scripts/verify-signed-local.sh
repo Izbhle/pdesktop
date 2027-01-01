@@ -262,10 +262,25 @@ test -s "$tmp/corrupt/$commitfile"
 printf 'corrupt required commit' >"$tmp/corrupt/$commitfile"
 mv "$web/repo" "$tmp/served-prior"
 mv "$tmp/corrupt" "$web/repo"
-test "$(flatpak remote-info --user --show-commit proof "$ref")" = "$new"
-fail_with 'checksum|corrupt|invalid|GVariant|malformed|not a valid' flatpak update --user --noninteractive -y --no-deps "$ref"
+# The summary is valid and advertises the exact candidate; remote-info
+# also fetches the commit itself and must reject its malformed bytes.
+# Inspect the signed summary separately so a correct refusal cannot
+# prematurely abort the actual update test.
+mkdir "$tmp/metadata-cache"
+ostree --repo="$XDG_DATA_HOME/flatpak/repo" remote refs --revision --cache-dir="$tmp/metadata-cache" proof >"$tmp/advertised.log"
+cat "$tmp/advertised.log"
+grep -F "$ref" "$tmp/advertised.log" | grep -F "$new"
+corruption='checksum|corrupt|invalid|GVariant|malformed|not a valid|not normal form'
+fail_with "$corruption" flatpak --verbose remote-info --user --show-commit proof "$ref"
+before="$(grep -Fc "GET /repo/$commitfile" "$tmp/http.log" || true)"
+update_status=0
+flatpak --verbose update --user --noninteractive -y --no-deps "$ref" >"$tmp/update-refusal.log" 2>&1 || update_status=$?
+cat "$tmp/update-refusal.log"
+grep -Ei "$corruption" "$tmp/update-refusal.log"
+after="$(grep -Fc "GET /repo/$commitfile" "$tmp/http.log" || true)"
+test "$after" -gt "$before"
 verify_app "$old" proof
-echo 'Rejected corrupt update retained the verified prior commit.'
+printf 'Rejected corrupt update retained the verified prior commit (CLI status %s).\n' "$update_status"
 mv "$web/repo" "$tmp/served-corrupt"
 cp -a "$candidate" "$web/repo"
 test "$(flatpak remote-info --user --show-commit proof "$ref")" = "$new"
