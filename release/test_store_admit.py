@@ -63,6 +63,7 @@ def main():
     issue=get(f"/issues/{trust['release_issue_number']}")
     comment=get(f"/issues/comments/{ident}")
     admitted=request(trust,repo,issue,comment,ident)  # never print unfiltered issue/comment
+    need(admitted["source"]==main,"selected source must equal exact current independently reviewed control main")
     tag=get("/git/ref/tags/"+admitted["tag"])
     need(tag.get("ref")=="refs/tags/"+admitted["tag"],"tag ref mismatch")
     obj=tag["object"]
@@ -88,6 +89,9 @@ def main():
     data=fetch(url+"release-receipt.json",allow_absent=True)
     signature=fetch(url+"release-receipt.json.sig",allow_absent=True)
     if data is None and signature is None:
+        for path in ("","pdesktop-test.flatpakrepo","pdesktop-test.flatpakref","pdesktop-test-public.asc","repo/summary","repo/summary.idx"):
+            need(fetch(url+path,allow_absent=True) is None,"existing site/descriptor/repository state requires assessment")
+        need(get("/deployments?environment=github-pages&per_page=1")==[],"prior Pages deployment history requires assessment")
         live={"state":"absent"}
     else:
         need(data is not None and signature is not None,"incomplete prior receipt")

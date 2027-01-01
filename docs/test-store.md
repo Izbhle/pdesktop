@@ -48,16 +48,15 @@ Release-validation: <exact main Test-store source validation run ID>
 Prior-receipt: none
 ```
 
-A future dispatch uses only its comment ID. Admission verifies owner/repository
+The source review anchor must be exactly the following two lines (the actual independent Reviewer verdict is separately confirmed):\n\n```text\nPDesktop independent verdict: APPROVE\nHead: <exact reviewed PR head SHA>\n```\n\nA future dispatch uses only its comment ID. Admission verifies owner/repository
 numeric identity and parent/author, grammar, unedited chronology, immutable annotated tag
 resolution, exact reviewed merge and tree, independent review anchor, four
-successful exact main CI runs predating request, source on main and app version. A fresh exact first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
+successful exact main CI runs predating request, selected source equal to the exact current independently reviewed control main and app version. A fresh exact first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
 The coordinator verifies independent Reviewer evidence and actual applicable
 authority; a GitHub COMMENT alone does not establish a separate human reviewer.
 Request, tag, source and signed prior receipt are revalidated before publish,
 with serialized non-canceling release concurrency and stale/replay/duplicate
-rejection. A missing/nonverified prior state is not accepted except verified
-404 on both anticipated first-store receipt endpoints.
+rejection. A missing/nonverified prior state is not accepted except verified\n404 on the receipt/signature, root, descriptors, public cert and repository metadata plus no Pages deployment history and independently assessed initial absence.
 
 ## Future separate jobs
 

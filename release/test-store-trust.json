@@ -11,5 +11,6 @@
   "release_issue_id": null,
   "public_certificate": null,
   "primary_fingerprint": null,
-  "signing_subkey_fingerprint": null
+  "signing_subkey_fingerprint": null,
+  "initial_pages_absence_verified": false
 }

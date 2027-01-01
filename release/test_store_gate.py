@@ -67,6 +67,7 @@ def actor(trust, value):
 
 def require_enabled(trust):
     need(trust.get("schema") == 1 and trust.get("enabled") is True, "test distribution disabled")
+    need(trust.get("initial_pages_absence_verified") is True,"initial Pages absence not assessed")
     need(positive(trust.get("release_issue_number")) and positive(trust.get("release_issue_id")), "release issue not activated")
     for key in ("primary_fingerprint","signing_subkey_fingerprint"):
         need(type(trust.get(key)) is str and re.fullmatch(r"[A-F0-9]{40}", trust[key]), "untrusted certificate pin")
@@ -102,9 +103,9 @@ def source(admitted, tag_sha, pr, review, main_relation, runs, app_version, head
     # Canonical independent direct review is separately verified by coordinator;
     # GitHub's shared authenticated account may record the exact verdict COMMENT.
     need(review.get("state") in ("APPROVED","COMMENTED") and review.get("user",{}).get("id") == 5260595, "review anchor invalid")
-    need(re.search(r"\bAPPROVE\b", review.get("body") or "") and not re.search(r"REQUEST CHANGES|WITHHELD|DO NOT MERGE", review.get("body") or "",re.I), "review verdict not approval")
+    need(review.get("body") == "PDesktop independent verdict: APPROVE\nHead: "+admitted["head"], "noncanonical or ambiguous review verdict")
     need(time(pr["merged_at"]) <= time(admitted["requested_at"]) and time(review["submitted_at"]) <= time(pr["merged_at"]), "review/merge ordering mismatch")
-    need(main_relation in ("identical","ahead"), "source not in current main")
+    need(main_relation == "identical", "first-store source must be the exact current reviewed control main")
     for name in WORKFLOWS:
         run = runs.get(name,{})
         need(run.get("id") == admitted[name] and run.get("name") == WORKFLOWS[name] and run.get("path")==WORKFLOW_PATHS[name] and run.get("run_attempt")==1, "required run mismatch")

@@ -65,6 +65,8 @@ from pathlib import Path
 out,sha,commit,platform,sdk=sys.argv[1:]
 Path(out).write_text(json.dumps({"source":sha,"commit":commit,"platform":platform,"sdk":sdk},sort_keys=True)+"\n")
 PY
+test "$(python3 release/test_store_artifact.py validate-transfer "$tmp/regular")" = "$commit"
+ostree --repo="$tmp/regular/repo" fsck
 digest="$(python3 release/test_store_artifact.py archive "$tmp/regular" "$TRANSFER_ARCHIVE")"
 printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
 echo "Exact app source: $EXPECTED_SOURCE; unsigned commit: $commit; transfer digest: $digest"

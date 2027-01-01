@@ -37,13 +37,21 @@ printf '%s\n' "$PDESKTOP_TEST_SIGNING_SUBKEY" >"$tmp/subkey.asc"
 grep -q '^-----BEGIN PGP PRIVATE KEY BLOCK-----$' "$tmp/subkey.asc"
 # Require a protected secret-subkey packet; do not print packet contents.
 gpg --batch --list-packets "$tmp/subkey.asc" >"$tmp/packets" 2>/dev/null
-grep -q ':secret sub key packet:' "$tmp/packets"
-grep -Ei 'iter\+salt S2K|protected|protect count' "$tmp/packets" >/dev/null
+python3 - "$tmp/packets" <<'PY'
+import re,sys
+text=open(sys.argv[1]).read()
+blocks=re.split(r"(?m)^(?=:[a-z ]+ packet:)",text)
+primary=[b for b in blocks if b.startswith(":secret key packet:")]
+sub=[b for b in blocks if b.startswith(":secret sub key packet:")]
+assert len(primary)==len(sub)==1
+assert "gnu-dummy" in primary[0].lower()
+assert re.search(r"iter\+salt S2K|protect count|protected",sub[0],re.I) and "gnu-dummy" not in sub[0].lower()
+PY
 rm "$tmp/packets"
 printf 'allow-preset-passphrase\n' >"$GNUPGHOME/gpg-agent.conf"
 gpg --batch --pinentry-mode loopback --passphrase-fd 3 --import "$tmp/subkey.asc" 3<<<"$PDESKTOP_TEST_SIGNING_PASSPHRASE"
 rm "$tmp/subkey.asc"
-gpg --batch --with-colons --with-keygrip --list-secret-keys "$primary" >"$tmp/keys"
+gpg --batch --with-colons --with-keygrip --list-secret-keys >"$tmp/keys"
 python3 - "$tmp/keys" "$primary" "$subkey" <<'PY'
 import sys
 rows=[line.split(":") for line in open(sys.argv[1]).read().splitlines()]
@@ -66,6 +74,10 @@ gpg --batch --dearmor <"$cert" >"$tmp/public.gpg"
 app=io.github.izbhle.pdesktop.Dev
 ref="app/$app/x86_64/test"
 commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$tmp/input/build.json")"
+test "$(python3 release/test_store_artifact.py validate-transfer "$tmp/input")" = "$commit"
+ostree --repo="$tmp/input/repo" fsck
+ostree --repo="$tmp/input/repo" prune --refs-only --no-prune >"$tmp/prune.log"
+grep -E 'No unreachable objects|Unreachable objects: 0' "$tmp/prune.log"
 test "$(ostree --repo="$tmp/input/repo" rev-parse "$ref")" = "$commit"
 while read -r r; do case "$r" in "$ref"|appstream/x86_64|appstream2/x86_64) ;; *) echo "Unexpected unsigned artifact ref"; exit 1 ;; esac; done < <(ostree --repo="$tmp/input/repo" refs)
 # Detached signature does not change the immutable app commit.
@@ -106,9 +118,10 @@ python3 - "$tmp/site" "$tmp/input/build.json" "$ADMISSION_RECEIPT" <<'PY'
 import json,sys
 from pathlib import Path
 sys.path.insert(0,"release")
-from test_store_artifact import inventory,digest
+from test_store_artifact import inventory,digest,validate_shape
 site=Path(sys.argv[1])
 build,admitted=[json.loads(Path(p).read_text()) for p in sys.argv[2:]]
+assert validate_shape(site,"site",signed_receipt=False)==build["commit"]
 receipt={"schema":1,"environment":"test","repository_id":1520474093,
          **admitted,**build,"payload_digest":digest(site/"payload.json"),"files":inventory(site)}
 (site/"release-receipt.json").write_text(json.dumps(receipt,sort_keys=True)+"\n")
@@ -122,6 +135,7 @@ from test_store_public import verify_signature
 site=Path(sys.argv[1]); trust=json.load(open("release/test-store-trust.json"))
 verify_signature(trust,Path(trust["public_certificate"]),site/"release-receipt.json.sig",site/"release-receipt.json")
 PY
+test "$(python3 release/test_store_artifact.py validate-site "$tmp/site")" = "$commit"
 digest="$(python3 release/test_store_artifact.py archive "$tmp/site" "$SIGNED_ARCHIVE")"
 printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
 echo "Exact signed app commit: $commit; signed site transfer digest: $digest"

@@ -19,13 +19,14 @@ python3 - "$site" "$ADMISSION_RECEIPT" <<'PY'
 import json,sys,base64,configparser,tempfile,subprocess
 from pathlib import Path
 sys.path.insert(0,"release")
-from test_store_artifact import inventory,digest
+from test_store_artifact import inventory,digest,validate_shape
 from test_store_public import verify_signature
 site=Path(sys.argv[1]); admitted=json.load(open(sys.argv[2])); trust=json.load(open("release/test-store-trust.json"))
 receipt=json.load(open(site/"release-receipt.json"))
 verify_signature(trust,Path(trust["public_certificate"]),site/"release-receipt.json.sig",site/"release-receipt.json")
 assert all(receipt[key]==value for key,value in admitted.items())
 assert receipt["files"]==inventory(site,("release-receipt.json","release-receipt.json.sig"))
+assert validate_shape(site,"site")==receipt["commit"]
 assert receipt["payload_digest"]==digest(site/"payload.json")
 assert (site/"pdesktop-test-public.asc").read_bytes()==Path(trust["public_certificate"]).read_bytes()
 public=subprocess.run(["gpg","--batch","--dearmor"],input=Path(trust["public_certificate"]).read_bytes(),stdout=subprocess.PIPE,check=True).stdout
@@ -110,7 +111,7 @@ python3 - "$site" <<'PY'
 import json,sys
 from pathlib import Path
 sys.path.insert(0,"release")
-from test_store_artifact import inventory,digest
+from test_store_artifact import inventory,digest,validate_shape
 site=Path(sys.argv[1]); receipt=json.load(open(site/"release-receipt.json"))
 assert receipt["files"]==inventory(site,("release-receipt.json","release-receipt.json.sig"))
 print("Verified exact tested signed tree", len(receipt["files"]), "files")

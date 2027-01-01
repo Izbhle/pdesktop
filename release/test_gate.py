@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from test_store_gate import *
-from test_store_artifact import inventory,archive,extract
+from test_store_artifact import inventory,archive,extract,validate_shape
 
 ROOT=Path(__file__).resolve().parents[1]
 TRUST=json.loads((ROOT/"release/test-store-trust.json").read_text())
@@ -25,7 +25,7 @@ class GateTests(unittest.TestCase):
         self.comment={"id":1000,"issue_url":url,"user":self.actor,"author_association":"OWNER","created_at":AT,"updated_at":AT,"body":BODY}
         self.admitted=request(self.trust,self.repo,self.issue,self.comment,1000)
         self.pr={"number":19,"merged":True,"merge_commit_sha":"a"*40,"head":{"sha":"b"*40,"repo":{"id":1520474093}},"base":{"ref":"main","repo":{"id":1520474093}},"merged_at":EARLIER}
-        self.review={"id":123,"commit_id":"b"*40,"state":"COMMENTED","user":self.actor,"body":"FINAL APPROVE exact head","submitted_at":EARLIER}
+        self.review={"id":123,"commit_id":"b"*40,"state":"COMMENTED","user":self.actor,"body":"PDesktop independent verdict: APPROVE\nHead: "+"b"*40,"submitted_at":EARLIER}
         self.runs={key:{"id":self.admitted[key],"name":name,"path":WORKFLOW_PATHS[key],"run_attempt":1,"head_sha":"a"*40,"head_branch":"main","event":"push","status":"completed","conclusion":"success","repository":{"id":1520474093},"head_repository":{"id":1520474093},"updated_at":EARLIER} for key,name in WORKFLOWS.items()}
     def assert_source(self):
         source(self.admitted,"a"*40,self.pr,self.review,"identical",self.runs,"0.1.0","c"*40,"c"*40)
@@ -34,6 +34,7 @@ class GateTests(unittest.TestCase):
         self.assertIs(TRUST["enabled"],False)
         self.assertIsNone(TRUST["release_issue_number"])
         self.assertIsNone(TRUST["release_issue_id"])
+        self.assertIs(TRUST["initial_pages_absence_verified"],False)
         self.assertEqual(TRUST["expected_test_url"],"https://izbhle.github.io/pdesktop/")
     def test_valid_synthetic_request_and_source(self):
         self.assert_source()
@@ -48,10 +49,10 @@ class GateTests(unittest.TestCase):
         for repo,issue in (({**self.repo,"id":2},self.issue),(self.repo,{**self.issue,"id":8}),(self.repo,{**self.issue,"pull_request":{}}),(self.repo,{**self.issue,"state":"closed"})):
             with self.assertRaises(Denied): request(self.trust,repo,issue,self.comment,1000)
     def test_tag_and_tree(self):
-        for tag,tree,relation in (("d"*40,"c"*40,"identical"),("a"*40,"d"*40,"identical"),("a"*40,"c"*40,"diverged")):
+        for tag,tree,relation in (("d"*40,"c"*40,"identical"),("a"*40,"d"*40,"identical"),("a"*40,"c"*40,"diverged"),("a"*40,"c"*40,"ahead")):
             with self.assertRaises(Denied): source(self.admitted,tag,self.pr,self.review,relation,self.runs,"0.1.0","c"*40,tree)
     def test_review_and_ci(self):
-        for rev in ({**self.review,"body":"REQUEST CHANGES"},{"id":123,"commit_id":"e"*40,"state":"APPROVED","user":self.actor,"body":"APPROVE"}):
+        for rev in ({**self.review,"body":"REQUEST CHANGES"},{**self.review,"body":"I cannot APPROVE"},{**self.review,"body":"PDesktop independent verdict: APPROVE\nHead: "+"a"*40},{"id":123,"commit_id":"e"*40,"state":"APPROVED","user":self.actor,"body":"APPROVE"}):
             with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,rev,"identical",self.runs,"0.1.0","c"*40,"c"*40)
         for key in WORKFLOWS:
             for patch in ({"conclusion":"failure"},{"run_attempt":2},{"path":"wrong.yml"},{"head_sha":"e"*40},{"event":"pull_request"},{"updated_at":"2027-01-02T00:00:00Z"}):
@@ -91,6 +92,27 @@ class GateTests(unittest.TestCase):
             with self.assertRaises(Denied): extract(packed,Path(tmp)/"bad","e"*64)
             (root/"link").symlink_to("payload")
             with self.assertRaises(Denied): inventory(root)
+    def test_transfer_shape_rejects_unexpected_and_remote_config(self):
+        # Synthetic structure (not a functioning repository/signature).
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/"transfer"; repo=root/"repo"; repo.mkdir(parents=True)
+            commit="a"*64
+            ref=repo/"refs/heads/app/io.github.izbhle.pdesktop.Dev/x86_64/test"
+            ref.parent.mkdir(parents=True); ref.write_text(commit+"\n")
+            obj=repo/"objects/aa"/("a"*62+".commit")
+            obj.parent.mkdir(parents=True); obj.write_text("synthetic")
+            (repo/"summary").write_text("synthetic"); (repo/"summary.idx").write_text("synthetic")
+            config=repo/"config"; config.write_text("[core]\nrepo_version=1\nmode=archive-z2\n")
+            (root/"payload.json").write_text("{}"); (root/"build.json").write_text("{}")
+            self.assertEqual(validate_shape(root,"transfer"),commit)
+            (repo/"unexpected.txt").write_text("synthetic")
+            with self.assertRaises(Denied): validate_shape(root,"transfer")
+            (repo/"unexpected.txt").unlink()
+            (root/"unexpected.txt").write_text("synthetic")
+            with self.assertRaises(Denied): validate_shape(root,"transfer")
+            (root/"unexpected.txt").unlink()
+            config.write_text("[core]\nrepo_version=1\nmode=archive-z2\n[remote \"unknown\"]\nurl=https://example.invalid\n")
+            with self.assertRaises(Denied): validate_shape(root,"transfer")
     def test_public_pin_is_all_or_none(self):
         pins=[TRUST.get(k) for k in ("public_certificate","primary_fingerprint","signing_subkey_fingerprint")]
         self.assertTrue(all(x is None for x in pins) or all(x is not None for x in pins))
