@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Native CodeQL
+on:
+  workflow_call:
+jobs:
+  analyze:
+    # Called only by Security; token permissions are limited by each caller.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install native Qt build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ qt6-base-dev qt6-webengine-dev qt6-svg-dev
+          git rev-parse HEAD
+          dpkg-query -W cmake ninja-build g++ qt6-base-dev qt6-webengine-dev qt6-svg-dev
+      - name: Initialize CodeQL C++
+        id: init
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: c-cpp
+          build-mode: manual
+          dependency-caching: false
+          trap-caching: false
+      - name: Compile first-party native targets
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/pdesktop-native" -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake --build "$RUNNER_TEMP/pdesktop-native" --target pdesktop navigation navigation_test render_notification_icon --parallel 2 --verbose
+      - name: Analyze and await GitHub processing
+        id: analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:c-cpp
+          ref: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+          sha: ${{ github.event.pull_request.head.sha || github.sha }}
+          output: ${{ runner.temp }}/pdesktop-sarif
+          upload: always
+          upload-database: false
+          wait-for-processing: true
+      - name: Verify extraction and summarize actual SARIF
+        env:
+          CODEQL: ${{ steps.init.outputs.codeql-path }}
+          DATABASES: ${{ steps.analyze.outputs.db-locations }}
+          SARIF_DIR: ${{ steps.analyze.outputs.sarif-output }}
+          SARIF_ID: ${{ steps.analyze.outputs.sarif-id }}
+        run: python3 scripts/security-codeql-evidence.py
