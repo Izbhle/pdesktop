@@ -7,6 +7,8 @@
 #include <QRegularExpression>
 #include <QMessageBox>
 #include <QMainWindow>
+#include <QCloseEvent>
+#include <QList>
 #include <QMenuBar>
 #include <QMenu>
 #include <QPointer>
@@ -63,9 +65,10 @@ public:
                         + "/deep?item=1#anchor'>cross</a> "
                         "<a id=popup target='_blank' href='pdesktop-fixture://" + other
                         + "/popup?item=2#anchor'>popup</a> "
+                        "<a id=samePopup target='_blank' href='/same-popup'>same popup</a> "
                         "<a id=unknown href='https://example.invalid/blocked'>unknown</a> "
                         "<a id=unknownPopup target='_blank' href='https://example.invalid/blocked'>unknown popup</a> "
-                        "<iframe id=frame src='pdesktop-fixture://" + other + "/frame'></iframe>");
+                        "<iframe id=frame onload=\"this.dataset.loaded='yes'\" src='pdesktop-fixture://" + other + "/frame'></iframe>");
         buffer->open(QIODevice::ReadOnly);
         job->reply("text/html", buffer);
     }
@@ -84,9 +87,6 @@ public:
             // relayed; no account or unknown popup is opened or passed to a browser.
             if (request.isUserInitiated() && (route == Route::Mail || route == Route::Calendar))
                 relay_(pdesktop::target(route), request.requestedUrl());
-            else if (request.isUserInitiated() && route == Route::Stay
-                     && request.requestedUrl().host() == pdesktop::home(service_, fixture_).host())
-                relay_(service_, request.requestedUrl());
             else
                 ++rejectedMainFrames_;
         });
@@ -115,12 +115,26 @@ private:
     int rejectedMainFrames_ = 0;
 };
 
+class ServiceWindow final : public QMainWindow {
+public:
+    explicit ServiceWindow(std::function<bool()> closeRequested)
+        : closeRequested_(std::move(closeRequested)) {}
+protected:
+    void closeEvent(QCloseEvent *event) override {
+        if (!closeRequested_()) { event->ignore(); return; }
+        QMainWindow::closeEvent(event);
+    }
+private:
+    std::function<bool()> closeRequested_;
+};
+
 class ServiceManager final : public QObject {
 public:
-    ServiceManager(QWebEngineProfile &profile, bool fixture, bool smoke, QApplication &app)
-        : profile_(profile), fixture_(fixture), smoke_(smoke), app_(app) {}
+    ServiceManager(QWebEngineProfile &profile, bool fixture, bool smoke, bool singleSmoke, QApplication &app)
+        : profile_(profile), fixture_(fixture), smoke_(smoke), singleSmoke_(singleSmoke), app_(app) {}
     ~ServiceManager() override {
         for (auto &window : windows_) delete window.data();
+        for (auto &window : closing_) delete window.data();
     }
     QMainWindow *window(Service service) const { return windows_[index(service)]; }
     QWebEngineView *view(Service service) const {
@@ -140,11 +154,23 @@ public:
             slot->raise();
             slot->activateWindow();
             auto *p = page(service);
-            if (!url.isEmpty() && p->url() != url)
-                p->load(url);
+            if (!url.isEmpty()) schedule(service,p,url);
             return p;
         }
-        auto *window = new QMainWindow;
+        auto *window = new ServiceWindow([this,service] {
+            if (singleSmoke_) {
+                app_.exit(11);
+                return false; // orderly test teardown before deleting page
+            }
+            auto &current = windows_[index(service)];
+            if (current) {
+                closing_.removeIf([](const auto &w) { return w.isNull(); });
+                closing_.append(current);
+                current.clear();
+                ++epochs_[index(service)];
+            }
+            return true;
+        });
         slot = window;
         window->setAttribute(Qt::WA_DeleteOnClose);
         const auto label = QString::fromLatin1(pdesktop::definition(service).label);
@@ -152,18 +178,21 @@ public:
         auto *v = new QWebEngineView(window);
         auto *p = new RestrictedPage(&profile_, service, fixture_,
             [this, service](Service target, const QUrl &destination) {
+                if (singleSmoke_) return; // each genuine smoke validates exactly one service
                 QPointer<RestrictedPage> originating = page(service);
-                QTimer::singleShot(0, this, [this, originating, target, destination] {
-                    if (originating) open(target, destination);
+                QTimer::singleShot(0, this, [this, originating, service, target, destination] {
+                    if (originating && page(service)==originating) open(target, destination);
                 });
             }, v);
         v->setPage(p);
         v->setContextMenuPolicy(Qt::NoContextMenu);
         window->setCentralWidget(v);
-        auto *menu = window->menuBar()->addMenu(QStringLiteral("Services"));
-        for (auto target : {Service::Mail, Service::Calendar}) {
-            auto *action = menu->addAction(QString::fromLatin1(pdesktop::definition(target).label));
-            connect(action, &QAction::triggered, this, [this, target] { open(target); });
+        if (!singleSmoke_) {
+            auto *menu = window->menuBar()->addMenu(QStringLiteral("Services"));
+            for (auto target : {Service::Mail, Service::Calendar}) {
+                auto *action = menu->addAction(QString::fromLatin1(pdesktop::definition(target).label));
+                connect(action, &QAction::triggered, this, [this, target] { open(target); });
+            }
         }
         connect(p, &QWebEnginePage::permissionRequested, p,
                 [](QWebEnginePermission permission) { permission.deny(); });
@@ -175,19 +204,26 @@ public:
         });
         window->resize(1050, 750);
         window->show();
-        // Queue initial navigation so verification observers may connect first.
-        QTimer::singleShot(0, p, [p, destination = url.isEmpty() ? pdesktop::home(service, fixture_) : url] {
-            p->load(destination);
-        });
+        schedule(service,p,url.isEmpty() ? pdesktop::home(service, fixture_) : url);
         return p;
     }
 private:
+    void schedule(Service service, RestrictedPage *page, const QUrl &destination) {
+        const auto epoch = ++epochs_[index(service)];
+        QTimer::singleShot(0, page, [this,service,page,destination,epoch] {
+            if (epochs_[index(service)]==epoch && this->page(service)==page && page->url()!=destination)
+                page->load(destination);
+        });
+    }
     static size_t index(Service service) { return service == Service::Mail ? 0 : 1; }
     QWebEngineProfile &profile_;
     bool fixture_;
     bool smoke_;
+    bool singleSmoke_;
     QApplication &app_;
     std::array<QPointer<QMainWindow>, 2> windows_{};
+    std::array<unsigned long long, 2> epochs_{};
+    QList<QPointer<QMainWindow>> closing_;
 };
 
 // Require per-renderer corroboration, not merely the parent Flatpak's seccomp flag.
@@ -303,7 +339,7 @@ private:
         const auto mark = QStringLiteral("document.querySelector('#fixture') !== null && (document.body.dataset.marker='retained',true)");
         switch (stage_) {
         case 0:
-            probe(mail, url(mail, root), QStringLiteral("document.querySelector('#frame') !== null && document.readyState==='complete' && localStorage.getItem('pdesktop-test') === '%1'").arg(nonce_), [this, mail] {
+            probe(mail, url(mail, root), QStringLiteral("document.querySelector('#frame')?.dataset.loaded==='yes' && document.readyState==='complete' && localStorage.getItem('pdesktop-test') === '%1'").arg(nonce_), [this, mail] {
                 if (manager_.count() != 1) { fail(); return; }
                 mailWindow_ = manager_.window(mail);
                 click(mail, QStringLiteral("same"));
@@ -349,62 +385,91 @@ private:
             });
             break;
         case 7:
-            probe(mail, url(mail, deep), marker, [this, mail] {
+            probe(mail, url(mail, deep), marker, [this, mail, calendar] {
+                if (manager_.page(mail)->history()->count()!=mailHistory_) { fail(); return; }
+                calendarHistory_ = manager_.page(calendar)->history()->count();
+                click(calendar, QStringLiteral("popup"));
+            });
+            break;
+        case 8:
+            probe(mail, url(mail, popup), mark, [this, mail] {
+                if (manager_.count()!=2 || manager_.window(mail)!=mailWindow_) { fail(); return; }
+                mailHistory_ = manager_.page(mail)->history()->count();
+                advance();
+            });
+            break;
+        case 9:
+            probe(calendar, url(calendar, popup), marker, [this, mail, calendar] {
+                if (manager_.window(calendar)!=calendarWindow_ || manager_.page(calendar)->history()->count()!=calendarHistory_) { fail(); return; }
+                rejected_ = manager_.page(mail)->rejectedMainFrames();
+                click(mail, QStringLiteral("samePopup"));
+            });
+            break;
+        case 10:
+            if (manager_.page(mail)->rejectedMainFrames() <= rejected_) return;
+            probe(mail, url(mail, popup), marker, [this, mail] {
+                if (manager_.count()!=2 || manager_.page(mail)->history()->count()!=mailHistory_) { fail(); return; }
+                advance();
+            });
+            break;
+        case 11:
+            probe(mail, url(mail, popup), marker, [this, mail] {
                 if (manager_.page(mail)->history()->count()!=mailHistory_) { fail(); return; }
                 rejected_ = manager_.page(mail)->rejectedMainFrames();
                 click(mail, QStringLiteral("unknown"));
             });
             break;
-        case 8:
+        case 12:
             if (manager_.page(mail)->rejectedMainFrames() <= rejected_) return;
-            probe(mail, url(mail, deep), marker, [this, mail] {
+            probe(mail, url(mail, popup), marker, [this, mail] {
                 rejected_ = manager_.page(mail)->rejectedMainFrames();
                 click(mail, QStringLiteral("unknownPopup"));
             });
             break;
-        case 9:
+        case 13:
             if (manager_.page(mail)->rejectedMainFrames() <= rejected_) return;
-            probe(mail, url(mail, deep), marker, [this, mail] {
+            probe(mail, url(mail, popup), marker, [this, mail] {
                 if (manager_.count()!=2 || manager_.page(mail)->history()->count()!=mailHistory_) { fail(); return; }
                 rejected_ = manager_.page(mail)->rejectedMainFrames();
                 manager_.page(mail)->load(QUrl(QStringLiteral("pdesktop-fixture://local.evil/index")));
                 advance();
             });
             break;
-        case 10:
+        case 14:
             if (manager_.page(mail)->rejectedMainFrames() <= rejected_) return;
-            probe(mail, url(mail, deep), marker, [this, mail] {
+            probe(mail, url(mail, popup), marker, [this, mail] {
                 if (manager_.count()!=2 || manager_.page(mail)->history()->count()!=mailHistory_) { fail(); return; }
                 manager_.window(mail)->close();
                 advance();
             });
             break;
-        case 11:
+        case 15:
             if (manager_.window(mail)) return;
             probe(calendar, url(calendar, popup), marker, [this, mail] {
                 if (manager_.count()!=1) { fail(); return; }
-                manager_.open(mail);
+                manager_.open(mail, url(mail,QStringLiteral("/first")));
+                manager_.open(mail, url(mail,QStringLiteral("/latest?q=2#new")));
                 advance();
             });
             break;
-        case 12:
-            probe(mail, url(mail, root), QStringLiteral("document.querySelector('#fixture') !== null"), [this, calendar] {
+        case 16:
+            probe(mail, url(mail, QStringLiteral("/latest?q=2#new")), QStringLiteral("document.querySelector('#fixture') !== null"), [this, calendar] {
                 if (manager_.count()!=2) { fail(); return; }
                 manager_.window(calendar)->close();
                 advance();
             });
             break;
-        case 13:
+        case 17:
             if (manager_.window(calendar)) return;
-            probe(mail, url(mail, root), QStringLiteral("document.querySelector('#fixture') !== null"), [this, mail] {
+            probe(mail, url(mail, QStringLiteral("/latest?q=2#new")), QStringLiteral("document.querySelector('#fixture') !== null"), [this, mail] {
                 if (manager_.count()!=1) { fail(); return; }
                 manager_.window(mail)->close();
                 advance();
             });
             break;
-        case 14:
+        case 18:
             if (manager_.count()!=0) return;
-            std::puts("Router fixture passed: same and dual-direction targets, popup reuse, source DOM/history, blocked unknown navigation, subframe isolation, independent closure.");
+            std::puts("Router fixture passed: same and dual-direction targets, bidirectional popup reuse, same-service popup block, source DOM/history, blocked unknown navigation, loaded subframe isolation, latest queued target and independent closure.");
             app_.exit(0);
             break;
         }
@@ -456,7 +521,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
                      &profile, [](QWebEngineDownloadRequest *request) { request->cancel(); });
     bool acceptingCallbacks = true;
     int generation = 0;
-    ServiceManager manager(profile, fixture, smoke, app);
+    ServiceManager manager(profile, fixture, smoke, smoke && mode != Mode::FixtureRouter, app);
     const auto service = mode == Mode::CalendarSmoke ? Service::Calendar : Service::Mail;
     auto *page = manager.open(service);
     if (mode == Mode::FixtureRouter) {
@@ -483,7 +548,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
                 if (info.errorDomain() != QWebEngineLoadingInfo::HttpStatusCodeDomain
                     || info.errorCode() < 200 || info.errorCode() >= 300
                     || pdesktop::classify(service, info.url(), false, true, false) != Route::Stay) {
-                    std::fputs("Mail did not return a successful HTTPS document.\n", stderr);
+                    std::fputs("Requested Proton service did not return a successful HTTPS document.\n", stderr);
                     app.exit(5);
                     return;
                 }
@@ -517,12 +582,12 @@ int run(QApplication &app, Mode mode, const QString &nonce)
                 script = QStringLiteral(R"JS((() => {
                     const text = document.body?.innerText || '';
                     const title = document.title || '';
-                    const identity = /\bproton\s+(?:mail|calendar|account)\b/i.test(title);
+                    const identity = /\bproton\s+(?:%1|account)\b/i.test(title);
                     const blocked = /unsupported browser|browser (?:is )?not supported|access denied|too many requests|service unavailable|verify you are human|enable javascript|temporarily unavailable/i.test(text);
                     const signIn = /sign[- ]in|log[- ]in/i.test(text);
                     const form = document.querySelector('input[type="password"], input[autocomplete="username"], input[name="username"], input#username');
                     return location.protocol === 'https:' && identity && signIn && !!form && !blocked;
-                })())JS");
+                })())JS").arg(service == Service::Mail ? QStringLiteral("mail") : QStringLiteral("calendar"));
             }
             const int requestGeneration = generation;
             page->runJavaScript(script, [&, page, poll, requestGeneration, pid](const QVariant &result) {
