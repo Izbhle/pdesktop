@@ -23,6 +23,8 @@ GRAMMAR = re.compile(
     rf"Review: (?P<review>{NUM})\nHead: (?P<head>{SHA})\n"
     rf"Ordinary: (?P<ordinary>{NUM})\nSecurity: (?P<security>{NUM})\n"
     rf"Signed-proof: (?P<signed>{NUM})\nRelease-validation: (?P<validation>{NUM})\n"
+    rf"PR-Ordinary: (?P<pr_ordinary>{NUM})\nPR-Security: (?P<pr_security>{NUM})\n"
+    rf"PR-Signed-proof: (?P<pr_signed>{NUM})\nPR-Release-validation: (?P<pr_validation>{NUM})\n"
     rf"Prior-receipt: (?P<prior>none|{DIGEST})(?:\nTag-request: (?P<tag_request>{NUM})\nTag-run: (?P<tag_run>{NUM}))?"
 )
 WORKFLOWS = {
@@ -31,6 +33,7 @@ WORKFLOWS = {
     "signed": "Signed local Flatpak proof",
     "validation": "Test-store source validation",
 }
+PR_WORKFLOWS={"pr_"+key:key for key in WORKFLOWS}
 WORKFLOW_PATHS={"ordinary":".github/workflows/verify.yml", "security":".github/workflows/security.yml", "signed":".github/workflows/signed-local.yml", "validation":".github/workflows/test-store-validation.yml"}
 def positive(value):
     return type(value) is int and 0 < value <= 9007199254740991
@@ -41,7 +44,7 @@ def parse(body):
     need(match, "request grammar rejected")
     result = match.groupdict()
     need((result["kind"]=="publication")==bool(result["tag_request"] and result["tag_run"]), "distinct tag-only/publication grammar required")
-    for key in ("pr", "review", *WORKFLOWS, *(("tag_request","tag_run") if result["kind"]=="publication" else ())):
+    for key in ("pr", "review", *WORKFLOWS, *PR_WORKFLOWS, *(("tag_request","tag_run") if result["kind"]=="publication" else ())):
         result[key] = int(result[key])
         need(positive(result[key]), "request ID invalid")
     if result["kind"]=="tag":
@@ -118,7 +121,7 @@ def tag_annotation(admitted, run_id):
 def tag_history(publication, tag_request, run, jobs, annotation):
     need(publication["kind"]=="publication" and tag_request["kind"]=="tag","distinct operations required")
     need(publication["tag_request"]==tag_request["request_id"] and publication["tag_run"]==run.get("id"),"tag-only receipt mismatch")
-    for key in ("source","tag","pr","review","head",*WORKFLOWS,"prior"):
+    for key in ("source","tag","pr","review","head",*WORKFLOWS,*PR_WORKFLOWS,"prior"):
         need(publication[key]==tag_request[key],"tag-only evidence mismatch")
     need(publication["request_id"]>tag_request["request_id"] and time(publication["requested_at"])>time(tag_request["requested_at"]),"publication must be later distinct request")
     need(run.get("path")==".github/workflows/test-store-tag.yml" and run.get("event")=="issue_comment" and run.get("head_sha")==publication["source"] and run.get("head_branch")=="main" and run.get("run_attempt")==1 and run.get("status")=="completed" and run.get("conclusion")=="success","tag-only run not exact successful")
@@ -150,6 +153,16 @@ def source(admitted, tag_sha, pr, review, main_relation, runs, app_version, head
         need(run.get("status") == "completed" and run.get("conclusion") == "success", "required run failed or missing")
         need(run.get("repository",{}).get("id") == 1520474093 and run.get("head_repository",{}).get("id") == 1520474093, "run repository mismatch")
         need(time(run["updated_at"]) <= time(admitted["requested_at"]), "request predates required evidence")
+
+    for name,key in PR_WORKFLOWS.items():
+        run=runs.get(name,{})
+        need(run.get("id")==admitted[name] and run.get("name")==WORKFLOWS[key] and run.get("path")==WORKFLOW_PATHS[key] and run.get("run_attempt")==1,"required PR run mismatch")
+        need(run.get("head_sha")==admitted["head"] and run.get("head_branch")==pr["head"]["ref"] and run.get("event")=="pull_request","required PR run not exact reviewed head")
+        need(run.get("status")=="completed" and run.get("conclusion")=="success","required PR run failed or missing")
+        need(run.get("repository",{}).get("id")==1520474093 and run.get("head_repository",{}).get("id")==1520474093,"PR CI repository mismatch")
+        need(time(run["updated_at"])<=time(pr["merged_at"]),"PR CI not complete before merge")
+        if run.get("pull_requests"):
+            need(any(item.get("number")==admitted["pr"] for item in run["pull_requests"]),"PR CI association mismatch")
 
 def prior(admitted, live):
     # live is derived only after authenticated HTTPS + pinned-certificate

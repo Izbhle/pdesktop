@@ -43,6 +43,10 @@ Ordinary: <exact main Verify development baseline run ID>
 Security: <exact main Security run ID>
 Signed-proof: <exact main Signed local Flatpak proof run ID>
 Release-validation: <exact main Test-store source validation run ID>
+PR-Ordinary: <exact reviewed-head PR Verify development baseline run ID>
+PR-Security: <exact reviewed-head PR Security run ID>
+PR-Signed-proof: <exact reviewed-head PR Signed local Flatpak proof run ID>
+PR-Release-validation: <exact reviewed-head PR Test-store source validation run ID>
 Prior-receipt: none
 ```
 
@@ -56,11 +60,11 @@ Head: <exact reviewed PR head SHA>
 The separate later publication request begins `PDesktop test publication request v1`, repeats all exact evidence, and adds `Tag-request: <tag-only comment ID>` and `Tag-run: <successful tag-only run ID>`. The tag-only workflow uses only contents:write for creating one immutable annotated ref after independent read-only admission. No sign/publish jobs on that workflow. Publication checks exact tag annotation, tag-only actual successful mutation job and prior owner request. A created Conversation event uses its exact comment ID and corroborates server-side immutable body/actor/parent. Admission verifies owner/repository
 numeric identity and parent/author, grammar, unedited chronology, immutable annotated tag
 resolution, exact reviewed merge and tree, independent review anchor, four
-successful exact main CI runs predating request, selected source equal to the exact current independently reviewed control main and app version. A fresh exact owner-created Conversation first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
+successful exact reviewed-head PR CI runs predating merge and four exact main CI runs predating request, selected source equal to the exact current independently reviewed control main and app version. A fresh exact owner-created Conversation first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
 The coordinator verifies independent Reviewer evidence and actual applicable
 authority; a GitHub COMMENT alone does not establish a separate human reviewer.
 Request, tag, source and signed prior receipt are revalidated before publish,
-with serialized non-canceling release concurrency and stale/replay/duplicate
+with a shared serialized release concurrency group only for the corresponding owner/PR/operation prefilter; unrelated comments and the nonmatching workflow use unique run groups and stale/replay/duplicate
 rejection. A missing/nonverified prior state is not accepted except verified
 404 on the receipt/signature, root, descriptors, public cert and repository metadata plus no Pages deployment history and independently assessed initial absence.
 

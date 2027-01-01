@@ -28,7 +28,7 @@ def inventory(root, exclude=()):
         need(not path.is_symlink(),"symlink forbidden: "+name)
         if path.is_dir(): continue
         need(path.is_file() and path.stat().st_nlink==1,"non-regular/hard-linked file: "+name)
-        need(not any(part.startswith(".") and part!=".nojekyll" for part in PurePosixPath(name).parts),"hidden file forbidden")
+        need(not any(part.startswith(".") and part!=".nojekyll" for part in PurePosixPath(name).parts),"hidden file forbidden: "+name)
         need(not any(part.lower() in ("private-keys-v1.d","secring.gpg","gnupg","passphrase") for part in PurePosixPath(name).parts),"private material path forbidden")
         need("PRIVATE KEY BLOCK" not in name.upper(),"private key path forbidden")
         if name in exclude: continue
@@ -47,6 +47,17 @@ REPO_PATHS=(
     re.compile(r"delta-indexes/[A-Za-z0-9+_=-]{2}/[A-Za-z0-9+_=-]+\.index"),
 )
 REPO_FIXED={"config","summary","summary.sig","summary.idx","summary.idx.sig"}
+def normalize_local_repo(root):
+    # Only the fresh private copy of an idle OSTree repository can have its
+    # zero-byte local advisory lock removed. It is not served metadata.
+    # No other hidden/cache/private path is silently discarded.
+    root=Path(root)
+    lock=root/".lock"
+    if lock.exists() or lock.is_symlink():
+        need(not lock.is_symlink() and lock.is_file() and lock.stat().st_size==0,"unexpected local OSTree .lock")
+        lock.unlink()
+        print("Excluded exact empty local OSTree advisory lock (.lock).")
+
 def validate_repo(root, signed):
     root=Path(root)
     listing=inventory(root)
@@ -114,7 +125,8 @@ def extract(archive_path, destination, expected):
 
 if __name__=="__main__":
     mode=sys.argv[1]
-    if mode=="validate-transfer": print(validate_shape(sys.argv[2],"transfer"))
+    if mode=="normalize-local-repo": normalize_local_repo(sys.argv[2])
+    elif mode=="validate-transfer": print(validate_shape(sys.argv[2],"transfer"))
     elif mode=="validate-site": print(validate_shape(sys.argv[2],"site"))
     elif mode=="inventory": print(json.dumps(inventory(sys.argv[2]),sort_keys=True))
     elif mode=="archive": print(archive(sys.argv[2],sys.argv[3]))

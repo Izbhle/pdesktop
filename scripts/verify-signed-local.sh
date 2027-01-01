@@ -105,6 +105,7 @@ candidate="$tmp/candidate"
 flatpak build-export --exclude='/lib/debug/*' "$tmp/unsigned-shape" "$tmp/build" test
 flatpak build-update-repo "$tmp/unsigned-shape"
 cp -a --no-preserve=links "$tmp/unsigned-shape" "$tmp/unsigned-shape-regular"
+python3 release/test_store_artifact.py normalize-local-repo "$tmp/unsigned-shape-regular"
 python3 - "$tmp/unsigned-shape-regular" <<'PY'
 import sys
 sys.path.insert(0,"release")
@@ -144,6 +145,7 @@ flatpak build-update-repo --generate-static-deltas --static-delta-jobs=2 --gpg-s
 test -d "$candidate/deltas"
 test -s "$candidate/summary.sig"
 cp -a --no-preserve=links "$candidate" "$tmp/signed-shape-regular"
+python3 release/test_store_artifact.py normalize-local-repo "$tmp/signed-shape-regular"
 python3 - "$tmp/signed-shape-regular" <<'PY'
 import sys
 sys.path.insert(0,"release")

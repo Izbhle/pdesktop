@@ -6,11 +6,11 @@ from pathlib import Path
 import tempfile
 import unittest
 from test_store_gate import *
-from test_store_artifact import inventory,archive,extract,validate_shape
+from test_store_artifact import inventory,archive,extract,validate_shape,normalize_local_repo
 
 ROOT=Path(__file__).resolve().parents[1]
 TRUST=json.loads((ROOT/"release/test-store-trust.json").read_text())
-BODY="\n".join(("PDesktop test tag request v1","Tag: v0.1.0","Source: "+"a"*40,"PR: 99","Review: 123","Head: "+"b"*40,"Ordinary: 31","Security: 32","Signed-proof: 33","Release-validation: 34","Prior-receipt: none"))
+BODY="\n".join(("PDesktop test tag request v1","Tag: v0.1.0","Source: "+"a"*40,"PR: 99","Review: 123","Head: "+"b"*40,"Ordinary: 31","Security: 32","Signed-proof: 33","Release-validation: 34","PR-Ordinary: 41","PR-Security: 42","PR-Signed-proof: 43","PR-Release-validation: 44","Prior-receipt: none"))
 AT="2027-01-01T22:00:00Z"
 EARLIER="2027-01-01T21:00:00Z"
 
@@ -24,9 +24,10 @@ class GateTests(unittest.TestCase):
         self.issue={"id":1234,"number":99,"state":"closed","url":url,"user":self.actor,"pull_request":{"url":"https://api.github.com/repos/Izbhle/pdesktop/pulls/99","merged_at":EARLIER}}
         self.comment={"id":1000,"issue_url":url,"user":self.actor,"author_association":"OWNER","created_at":AT,"updated_at":AT,"body":BODY}
         self.admitted=request(self.trust,self.repo,self.issue,self.comment,1000)
-        self.pr={"number":99,"user":self.actor,"merged":True,"merge_commit_sha":"a"*40,"head":{"sha":"b"*40,"repo":{"id":1520474093}},"base":{"ref":"main","repo":{"id":1520474093}},"merged_at":EARLIER}
+        self.pr={"number":99,"user":self.actor,"merged":True,"merge_commit_sha":"a"*40,"head":{"sha":"b"*40,"ref":"feature/synthetic","repo":{"id":1520474093}},"base":{"ref":"main","repo":{"id":1520474093}},"merged_at":EARLIER}
         self.review={"id":123,"commit_id":"b"*40,"state":"COMMENTED","user":self.actor,"body":"PDesktop independent verdict: APPROVE\nHead: "+"b"*40,"submitted_at":EARLIER}
         self.runs={key:{"id":self.admitted[key],"name":name,"path":WORKFLOW_PATHS[key],"run_attempt":1,"head_sha":"a"*40,"head_branch":"main","event":"push","status":"completed","conclusion":"success","repository":{"id":1520474093},"head_repository":{"id":1520474093},"updated_at":EARLIER} for key,name in WORKFLOWS.items()}
+        self.runs.update({name:{**self.runs[key],"id":self.admitted[name],"head_sha":"b"*40,"head_branch":"feature/synthetic","event":"pull_request","pull_requests":[{"number":99}]} for name,key in PR_WORKFLOWS.items()})
     def assert_source(self):
         source(self.admitted,"a"*40,self.pr,self.review,"identical",self.runs,"0.1.0","c"*40,"c"*40)
     def test_inert_exact_default(self):
@@ -54,8 +55,8 @@ class GateTests(unittest.TestCase):
     def test_review_and_ci(self):
         for rev in ({**self.review,"body":"REQUEST CHANGES"},{**self.review,"body":"I cannot APPROVE"},{**self.review,"body":"PDesktop independent verdict: APPROVE\nHead: "+"a"*40},{"id":123,"commit_id":"e"*40,"state":"APPROVED","user":self.actor,"body":"APPROVE"}):
             with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,rev,"identical",self.runs,"0.1.0","c"*40,"c"*40)
-        for key in WORKFLOWS:
-            for patch in ({"conclusion":"failure"},{"run_attempt":2},{"path":"wrong.yml"},{"head_sha":"e"*40},{"event":"pull_request"},{"updated_at":"2027-01-02T00:00:00Z"}):
+        for key in (*WORKFLOWS,*PR_WORKFLOWS):
+            for patch in ({"conclusion":"failure"},{"run_attempt":2},{"path":"wrong.yml"},{"head_sha":"e"*40},{"event":"wrong_event"},{"updated_at":"2027-01-02T00:00:00Z"}):
                 runs=copy.deepcopy(self.runs);runs[key].update(patch)
                 with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,self.review,"identical",runs,"0.1.0","c"*40,"c"*40)
     def test_stale_replay_and_prior(self):
@@ -77,7 +78,11 @@ class GateTests(unittest.TestCase):
             jobs=re.findall(r"^  ([a-z-]+):\n    if: \$\{\{ false \}\}$",text,re.M)
             self.assertEqual(jobs,expected)
             self.assertIn("cancel-in-progress: false",text)
-            self.assertIn("group: pdesktop-test-store-release",text)
+            self.assertIn("&& 'pdesktop-test-store-release' || format('pdesktop-nonrelease-{0}', github.run_id)",text)
+            self.assertIn("github.event.issue.id == 7438044251",text)
+            self.assertIn("github.event.issue.number == 22",text)
+            self.assertIn("github.event.sender.id == 5260595",text)
+            self.assertIn("startsWith(github.event.comment.body, 'PDesktop test "+("tag" if filename=="test-store-tag.yml" else "publication")+" request v1')",text)
             for line in text.splitlines():
                 if "uses: " in line: self.assertRegex(line,r"uses: actions/[a-z-]+@[0-9a-f]{40}(?: |$)")
             if filename=="test-store-tag.yml":
@@ -162,6 +167,12 @@ class GateTests(unittest.TestCase):
             config=repo/"config"; config.write_text("[core]\nrepo_version=1\nmode=archive-z2\n")
             (root/"payload.json").write_text("{}"); (root/"build.json").write_text("{}")
             self.assertEqual(validate_shape(root,"transfer"),commit)
+            (repo/".lock").touch()
+            normalize_local_repo(repo)
+            self.assertFalse((repo/".lock").exists())
+            (repo/".lock").write_text("unexpected")
+            with self.assertRaises(Denied): normalize_local_repo(repo)
+            (repo/".lock").unlink()
             (repo/"unexpected.txt").write_text("synthetic")
             with self.assertRaises(Denied): validate_shape(root,"transfer")
             (repo/"unexpected.txt").unlink()

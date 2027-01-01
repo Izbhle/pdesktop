@@ -8,7 +8,7 @@ on:
     types: [created]
 permissions: {}
 concurrency:
-  group: pdesktop-test-store-release
+  group: ${{ github.event.action == 'created' && github.event.repository.id == 1520474093 && github.event.issue.number == 22 && github.event.issue.id == 7438044251 && github.event.issue.pull_request != null && github.event.issue.state == 'closed' && github.event.comment.user.id == 5260595 && github.event.sender.id == 5260595 && github.event.comment.author_association == 'OWNER' && github.event.comment.created_at == github.event.comment.updated_at && github.ref == 'refs/heads/main' && github.run_attempt == 1 && startsWith(github.event.comment.body, 'PDesktop test publication request v1') && 'pdesktop-test-store-release' || format('pdesktop-nonrelease-{0}', github.run_id) }}
   cancel-in-progress: false
 jobs:
   admit:

@@ -92,7 +92,7 @@ def main():
         tag_history(admitted,tag_request,tag_run,jobs["jobs"],annotation)
     pr=get(f"/pulls/{admitted['pr']}")
     review=get(f"/pulls/{admitted['pr']}/reviews/{admitted['review']}")
-    runs={name:get(f"/actions/runs/{admitted[name]}") for name in WORKFLOWS}
+    runs={name:get(f"/actions/runs/{admitted[name]}") for name in (*WORKFLOWS,*PR_WORKFLOWS)}
     relation=get(f"/compare/{admitted['source']}...{main}")["status"]
     metadata=get("/contents/packaging/io.github.izbhle.pdesktop.Dev.metainfo.xml?ref="+admitted["source"])
     version_xml=ET.fromstring(base64.b64decode(metadata["content"])).find("releases/release").attrib["version"]
