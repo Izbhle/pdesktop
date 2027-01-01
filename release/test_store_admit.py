@@ -35,7 +35,10 @@ def fetch(url, token=None, limit=2_000_000, allow_absent=False):
 def main():
     trust=json.loads(TRUST.read_text())
     require_enabled(trust)  # no reads before actual activation
-    need(os.environ.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and os.environ.get("GITHUB_REF")=="refs/heads/main","only exact main dispatch")
+    need(os.environ.get("GITHUB_EVENT_NAME")=="issue_comment" and os.environ.get("GITHUB_REF")=="refs/heads/main","only trusted main Conversation event")
+    kind=os.environ.get("REQUEST_KIND")
+    need(kind in ("tag","publication"),"invalid release operation")
+    workflow="test-store-tag.yml" if kind=="tag" else "test-store-release.yml"
     token=os.environ["GH_TOKEN"]
     def get(path): return json.loads(fetch(API+path,token))
     repo=get("")
@@ -43,17 +46,17 @@ def main():
     main=get("/branches/main")["commit"]["sha"]
     need(main==os.environ.get("GITHUB_SHA") and main==os.environ.get("GITHUB_WORKFLOW_SHA"),"control source moved")
     need(os.environ.get("GITHUB_ACTOR_ID")=="5260595" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1","only owner first attempt")
-    need(os.environ.get("GITHUB_WORKFLOW_REF")=="Izbhle/pdesktop/.github/workflows/test-store-release.yml@refs/heads/main","wrong workflow identity")
+    need(os.environ.get("GITHUB_WORKFLOW_REF")==f"Izbhle/pdesktop/.github/workflows/{workflow}@refs/heads/main","wrong workflow identity")
     raw=os.environ["REQUEST_COMMENT_ID"]
     need(re.fullmatch(NUM,raw),"invalid request ID")
     ident=int(raw)
     run_id=int(os.environ["GITHUB_RUN_ID"])
     current=get(f"/actions/runs/{run_id}")
-    title=f"PDesktop test request {ident}"
-    need(current.get("id")==run_id and current.get("path")==".github/workflows/test-store-release.yml" and current.get("event")=="workflow_dispatch" and current.get("head_sha")==main and current.get("head_branch")=="main" and current.get("run_attempt")==1 and current.get("actor",{}).get("id")==5260595 and current.get("display_title")==title,"wrong release run")
+    title=f"PDesktop test {kind} request {ident}"
+    need(current.get("id")==run_id and current.get("path")==f".github/workflows/{workflow}" and current.get("event")=="issue_comment" and current.get("head_sha")==main and current.get("head_branch")=="main" and current.get("run_attempt")==1 and current.get("actor",{}).get("id")==5260595 and current.get("display_title")==title,"wrong release run")
     seen=False
     for page in range(1,11):
-        history=get(f"/actions/workflows/test-store-release.yml/runs?event=workflow_dispatch&per_page=100&page={page}")
+        history=get(f"/actions/workflows/{workflow}/runs?event=issue_comment&per_page=100&page={page}")
         need(history.get("total_count",1001)<=1000,"release history exceeds bounded reconciliation")
         for run in history["workflow_runs"]:
             if run.get("id")==run_id: seen=True
@@ -63,20 +66,38 @@ def main():
     issue=get(f"/issues/{trust['release_issue_number']}")
     comment=get(f"/issues/comments/{ident}")
     admitted=request(trust,repo,issue,comment,ident)  # never print unfiltered issue/comment
+    event(trust,json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),kind,ident,comment)
     need(admitted["source"]==main,"selected source must equal exact current independently reviewed control main")
-    tag=get("/git/ref/tags/"+admitted["tag"])
-    need(tag.get("ref")=="refs/tags/"+admitted["tag"],"tag ref mismatch")
-    obj=tag["object"]
-    need(obj["type"]=="tag","regular annotated tag required")
-    tag_object=obj["sha"]
-    annotated=get("/git/tags/"+tag_object)
-    need(annotated.get("tag")==admitted["tag"],"tag object mismatch")
-    obj=annotated["object"]
-    need(obj["type"]=="commit","tag is not commit")
-    tag_sha=obj["sha"]
+    tag_data=fetch(API+"/git/ref/tags/"+admitted["tag"],token,allow_absent=True)
+    tag_object=None
+    tag_sha=main
+    if kind=="tag":
+        need(tag_data is None,"tag already exists; never move or overwrite")
+    else:
+        need(tag_data is not None,"tag-only request must complete first")
+        tag=json.loads(tag_data)
+        need(tag.get("ref")=="refs/tags/"+admitted["tag"],"tag ref mismatch")
+        obj=tag["object"]
+        need(obj["type"]=="tag","regular annotated tag required")
+        tag_object=obj["sha"]
+        annotation=get("/git/tags/"+tag_object)
+        obj=annotation["object"]
+        need(obj["type"]=="commit","tag is not commit")
+        tag_sha=obj["sha"]
+        prior_comment=get(f"/issues/comments/{admitted['tag_request']}")
+        tag_request=request(trust,repo,issue,prior_comment,admitted["tag_request"])
+        tag_run=get(f"/actions/runs/{admitted['tag_run']}")
+        jobs=get(f"/actions/runs/{admitted['tag_run']}/jobs?per_page=100")
+        need(jobs.get("total_count",101)<=100,"tag-only job inventory exceeds bound")
+        tag_history(admitted,tag_request,tag_run,jobs["jobs"],annotation)
     pr=get(f"/pulls/{admitted['pr']}")
     review=get(f"/pulls/{admitted['pr']}/reviews/{admitted['review']}")
-    runs={name:get(f"/actions/runs/{admitted[name]}") for name in WORKFLOWS}
+    runs={name:get(f"/actions/runs/{admitted[name]}") for name in (*WORKFLOWS,*PR_WORKFLOWS)}
+    for key,sha in (("validation",admitted["source"]),("pr_validation",admitted["head"])):
+        jobs=get(f"/actions/runs/{admitted[key]}/jobs?per_page=100")
+        need(jobs.get("total_count",101)<=100,"validation job inventory exceeds bound")
+        for job_name in ("validate-source","verify-initial-absence"):
+            need(len([j for j in jobs["jobs"] if j.get("name")==job_name and j.get("conclusion")=="success" and j.get("status")=="completed" and j.get("run_id")==admitted[key] and j.get("head_sha")==sha and j.get("run_attempt")==1])==1,"actual source-validation/readiness job missing")
     relation=get(f"/compare/{admitted['source']}...{main}")["status"]
     metadata=get("/contents/packaging/io.github.izbhle.pdesktop.Dev.metainfo.xml?ref="+admitted["source"])
     version_xml=ET.fromstring(base64.b64decode(metadata["content"])).find("releases/release").attrib["version"]
@@ -117,7 +138,7 @@ def main():
     with output.open("a") as out:
         for key in ("source","tag","control_sha","request_id"):
             print(f"{key}={admitted[key]}",file=out)
-    print("Verified exact owner request, selected immutable tag, reviewed source, required CI and absent first-store receipt.")
+    print("Verified exact owner request, distinct operation, reviewed source, required CI and absent first-store receipt:",kind)
 
 if __name__=="__main__":
     try:

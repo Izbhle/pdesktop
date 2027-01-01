@@ -18,12 +18,14 @@ DIGEST = r"[0-9a-f]{64}"
 NUM = r"[1-9][0-9]{0,15}"
 TAG = r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 GRAMMAR = re.compile(
-    rf"PDesktop test release request v1\nTag: (?P<tag>{TAG})\n"
+    rf"PDesktop test (?P<kind>tag|publication) request v1\nTag: (?P<tag>{TAG})\n"
     rf"Source: (?P<source>{SHA})\nPR: (?P<pr>{NUM})\n"
     rf"Review: (?P<review>{NUM})\nHead: (?P<head>{SHA})\n"
     rf"Ordinary: (?P<ordinary>{NUM})\nSecurity: (?P<security>{NUM})\n"
     rf"Signed-proof: (?P<signed>{NUM})\nRelease-validation: (?P<validation>{NUM})\n"
-    rf"Prior-receipt: (?P<prior>none|{DIGEST})"
+    rf"PR-Ordinary: (?P<pr_ordinary>{NUM})\nPR-Security: (?P<pr_security>{NUM})\n"
+    rf"PR-Signed-proof: (?P<pr_signed>{NUM})\nPR-Release-validation: (?P<pr_validation>{NUM})\n"
+    rf"Prior-receipt: (?P<prior>none|{DIGEST})(?:\nTag-request: (?P<tag_request>{NUM})\nTag-run: (?P<tag_run>{NUM}))?"
 )
 WORKFLOWS = {
     "ordinary": "Verify development baseline",
@@ -31,6 +33,7 @@ WORKFLOWS = {
     "signed": "Signed local Flatpak proof",
     "validation": "Test-store source validation",
 }
+PR_WORKFLOWS={"pr_"+key:key for key in WORKFLOWS}
 WORKFLOW_PATHS={"ordinary":".github/workflows/verify.yml", "security":".github/workflows/security.yml", "signed":".github/workflows/signed-local.yml", "validation":".github/workflows/test-store-validation.yml"}
 def positive(value):
     return type(value) is int and 0 < value <= 9007199254740991
@@ -40,9 +43,13 @@ def parse(body):
     match = GRAMMAR.fullmatch(body)
     need(match, "request grammar rejected")
     result = match.groupdict()
-    for key in ("pr", "review", *WORKFLOWS):
+    need((result["kind"]=="publication")==bool(result["tag_request"] and result["tag_run"]), "distinct tag-only/publication grammar required")
+    for key in ("pr", "review", *WORKFLOWS, *PR_WORKFLOWS, *(("tag_request","tag_run") if result["kind"]=="publication" else ())):
         result[key] = int(result[key])
         need(positive(result[key]), "request ID invalid")
+    if result["kind"]=="tag":
+        del result["tag_request"],result["tag_run"]
+    need(result["tag"]=="v0.1.0" and result["prior"]=="none","only initial v0.1.0 test store")
     return result
 
 def version(tag):
@@ -68,6 +75,7 @@ def actor(trust, value):
 def require_enabled(trust):
     need(trust.get("schema") == 1 and trust.get("enabled") is True, "test distribution disabled")
     need(trust.get("initial_pages_absence_verified") is True,"initial Pages absence not assessed")
+    need(trust.get("activation_route")=="pr-conversation","wrong activation route")
     need(positive(trust.get("release_issue_number")) and positive(trust.get("release_issue_id")), "release issue not activated")
     for key in ("primary_fingerprint","signing_subkey_fingerprint"):
         need(type(trust.get(key)) is str and re.fullmatch(r"[A-F0-9]{40}", trust[key]), "untrusted certificate pin")
@@ -81,21 +89,52 @@ def request(trust, repo, issue, comment, requested_id):
     identity(trust, repo)
     need(positive(requested_id) and comment.get("id") == requested_id, "comment ID mismatch")
     need(issue.get("id") == trust["release_issue_id"] and issue.get("number") == trust["release_issue_number"], "release issue mismatch")
-    need("pull_request" not in issue and issue.get("state") == "open" and actor(trust,issue.get("user",{})), "release issue not admitted")
+    need(isinstance(issue.get("pull_request"),dict) and issue.get("state") == "closed" and actor(trust,issue.get("user",{})), "merged owner PR Conversation required")
+    need(issue["pull_request"].get("url")==f"https://api.github.com/repos/{trust['repository']}/pulls/{issue['number']}" and issue["pull_request"].get("merged_at"),"PR Conversation not merged")
     expected = f"https://api.github.com/repos/{trust['repository']}/issues/{issue['number']}"
     need(issue.get("url") == expected and comment.get("issue_url") == expected, "comment parent mismatch")
     need(actor(trust,comment.get("user",{})) and comment.get("author_association") == "OWNER", "not canonical owner request")
     need(comment.get("created_at") == comment.get("updated_at"), "edited request rejected")
     result = parse(comment.get("body"))
+    need(result["pr"]==trust["release_issue_number"],"request is not pinned activation PR")
+    need(time(issue["pull_request"]["merged_at"])<=time(comment["created_at"]),"request predates PR merge")
     result["request_id"] = requested_id
     result["requested_at"] = comment["created_at"]
     time(result["requested_at"])
     return result
 
+def event(trust, payload, kind, requested_id, canonical):
+    need(payload.get("action")=="created" and actor(trust,payload.get("sender",{})),"only owner created Conversation event")
+    identity(trust,payload.get("repository",{}))
+    issue=payload.get("issue",{})
+    need(issue.get("id")==trust["release_issue_id"] and issue.get("number")==trust["release_issue_number"] and issue.get("pull_request"),"event PR Conversation mismatch")
+    comment=payload.get("comment",{})
+    need(comment.get("id")==requested_id and actor(trust,comment.get("user",{})),"event comment identity mismatch")
+    for key in ("id","body","issue_url","created_at","updated_at"):
+        need(comment.get(key)==canonical.get(key),"event/server comment mismatch")
+    need(parse(canonical["body"])["kind"]==kind,"wrong request operation")
+
+def tag_annotation(admitted, run_id):
+    need(admitted["kind"]=="tag" and positive(run_id),"not tag-only request")
+    return f"PDesktop test tag v1\nRequest: {admitted['request_id']}\nRun: {run_id}\nSource: {admitted['source']}"
+
+def tag_history(publication, tag_request, run, jobs, annotation):
+    need(publication["kind"]=="publication" and tag_request["kind"]=="tag","distinct operations required")
+    need(publication["tag_request"]==tag_request["request_id"] and publication["tag_run"]==run.get("id"),"tag-only receipt mismatch")
+    for key in ("source","tag","pr","review","head",*WORKFLOWS,*PR_WORKFLOWS,"prior"):
+        need(publication[key]==tag_request[key],"tag-only evidence mismatch")
+    need(publication["request_id"]>tag_request["request_id"] and time(publication["requested_at"])>time(tag_request["requested_at"]),"publication must be later distinct request")
+    need(run.get("path")==".github/workflows/test-store-tag.yml" and run.get("event")=="issue_comment" and run.get("head_sha")==publication["source"] and run.get("head_branch")=="main" and run.get("run_attempt")==1 and run.get("status")=="completed" and run.get("conclusion")=="success","tag-only run not exact successful")
+    need(run.get("actor",{}).get("id")==5260595 and run.get("repository",{}).get("id")==1520474093 and run.get("head_repository",{}).get("id")==1520474093 and run.get("display_title")==f"PDesktop test tag request {tag_request['request_id']}","tag-only run identity mismatch")
+    need(time(run["updated_at"])<=time(publication["requested_at"]),"publication predates tag acceptance")
+    need(len([j for j in jobs if j.get("name")=="create-tag" and j.get("conclusion")=="success" and j.get("status")=="completed" and j.get("run_id")==run["id"] and j.get("head_sha")==publication["source"] and j.get("run_attempt")==1])==1,"actual tag-only mutation job not proven")
+    need(annotation.get("tag")==publication["tag"] and annotation.get("object",{}).get("type")=="commit" and annotation["object"].get("sha")==publication["source"] and annotation.get("message")==tag_annotation(tag_request,run["id"]),"immutable annotation receipt mismatch")
+    need(time(tag_request["requested_at"])<=time(annotation["tagger"]["date"])<=time(run["updated_at"]),"tag chronology mismatch")
+
 def source(admitted, tag_sha, pr, review, main_relation, runs, app_version, head_tree, source_tree):
     need(tag_sha == admitted["source"], "tag source mismatch")
     need(version(admitted["tag"]) == tuple(map(int,app_version.split("."))), "AppStream version mismatch")
-    need(pr.get("number") == admitted["pr"] and pr.get("merged") is True, "source PR not merged")
+    need(pr.get("number") == admitted["pr"] and pr.get("merged") is True and pr.get("user",{}).get("id")==5260595 and pr.get("user",{}).get("type")=="User", "source PR not owner-merged")
     need(pr.get("merge_commit_sha") == admitted["source"], "source is not exact merge")
     need(pr.get("head",{}).get("sha") == admitted["head"] and pr.get("base",{}).get("ref") == "main", "reviewed head/base mismatch")
     need(pr.get("base",{}).get("repo",{}).get("id") == 1520474093 and pr.get("head",{}).get("repo",{}).get("id") == 1520474093, "PR repository mismatch")
@@ -103,7 +142,7 @@ def source(admitted, tag_sha, pr, review, main_relation, runs, app_version, head
     need(review.get("id") == admitted["review"] and review.get("commit_id") == admitted["head"], "review does not bind head")
     # Canonical independent direct review is separately verified by coordinator;
     # GitHub's shared authenticated account may record the exact verdict COMMENT.
-    need(review.get("state") in ("APPROVED","COMMENTED") and review.get("user",{}).get("id") == 5260595, "review anchor invalid")
+    need(review.get("state") in ("APPROVED","COMMENTED") and review.get("user",{}).get("id") == 5260595 and review.get("user",{}).get("type")=="User", "review anchor invalid")
     need(review.get("body") == "PDesktop independent verdict: APPROVE\nHead: "+admitted["head"], "noncanonical or ambiguous review verdict")
     need(time(pr["merged_at"]) <= time(admitted["requested_at"]) and time(review["submitted_at"]) <= time(pr["merged_at"]), "review/merge ordering mismatch")
     need(main_relation == "identical", "first-store source must be the exact current reviewed control main")
@@ -114,6 +153,16 @@ def source(admitted, tag_sha, pr, review, main_relation, runs, app_version, head
         need(run.get("status") == "completed" and run.get("conclusion") == "success", "required run failed or missing")
         need(run.get("repository",{}).get("id") == 1520474093 and run.get("head_repository",{}).get("id") == 1520474093, "run repository mismatch")
         need(time(run["updated_at"]) <= time(admitted["requested_at"]), "request predates required evidence")
+
+    for name,key in PR_WORKFLOWS.items():
+        run=runs.get(name,{})
+        need(run.get("id")==admitted[name] and run.get("name")==WORKFLOWS[key] and run.get("path")==WORKFLOW_PATHS[key] and run.get("run_attempt")==1,"required PR run mismatch")
+        need(run.get("head_sha")==admitted["head"] and run.get("head_branch")==pr["head"]["ref"] and run.get("event")=="pull_request","required PR run not exact reviewed head")
+        need(run.get("status")=="completed" and run.get("conclusion")=="success","required PR run failed or missing")
+        need(run.get("repository",{}).get("id")==1520474093 and run.get("head_repository",{}).get("id")==1520474093,"PR CI repository mismatch")
+        need(time(run["updated_at"])<=time(pr["merged_at"]),"PR CI not complete before merge")
+        if run.get("pull_requests"):
+            need(any(item.get("number")==admitted["pr"] for item in run["pull_requests"]),"PR CI association mismatch")
 
 def prior(admitted, live):
     # live is derived only after authenticated HTTPS + pinned-certificate

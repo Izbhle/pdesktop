@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Future secret-free exact source build only. Disabled until reviewed activation.
+# Secret-free exact source build only. Requires assessed operational activation.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 test "${GITHUB_ACTIONS:-}" = true
-test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
+test "${GITHUB_EVENT_NAME:-}" = issue_comment
 python3 - <<'PY'
 import sys,json
 sys.path.insert(0,"release")
@@ -65,8 +66,10 @@ from pathlib import Path
 out,sha,commit,platform,sdk=sys.argv[1:]
 Path(out).write_text(json.dumps({"source":sha,"commit":commit,"platform":platform,"sdk":sdk},sort_keys=True)+"\n")
 PY
+python3 release/test_store_artifact.py normalize-local-repo "$tmp/regular/repo"
 test "$(python3 release/test_store_artifact.py validate-transfer "$tmp/regular")" = "$commit"
 ostree --repo="$tmp/regular/repo" fsck
+python3 release/test_store_artifact.py normalize-local-repo "$tmp/regular/repo"
 digest="$(python3 release/test_store_artifact.py archive "$tmp/regular" "$TRANSFER_ARCHIVE")"
 printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
 echo "Exact app source: $EXPECTED_SOURCE; unsigned commit: $commit; transfer digest: $digest"

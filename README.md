@@ -7,7 +7,7 @@ PDesktop (working name) is an independent Linux desktop suite for accessing Prot
 The initial development baseline opens the genuine Mail, Calendar and Lumo pages in independent windows; it is not a finished mail client. The planned first development test version is 0.1.0. No release or live store is available. The expected first-party project URL is https://izbhle.github.io/pdesktop/ (not activated).
 
 - [Development build and verification](docs/development.md)
-- [Disabled first test-store preparation](docs/test-store.md)
+- [Secured first test-store preparation](docs/test-store.md)
 - [Disposable signed local proof](docs/signed-local.md)
 - [Source security checks and provenance](docs/security.md)
 - [Development change notes](CHANGELOG.md)

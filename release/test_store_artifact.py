@@ -28,7 +28,7 @@ def inventory(root, exclude=()):
         need(not path.is_symlink(),"symlink forbidden: "+name)
         if path.is_dir(): continue
         need(path.is_file() and path.stat().st_nlink==1,"non-regular/hard-linked file: "+name)
-        need(not any(part.startswith(".") and part!=".nojekyll" for part in PurePosixPath(name).parts),"hidden file forbidden")
+        need(not any(part.startswith(".") and part!=".nojekyll" for part in PurePosixPath(name).parts),"hidden file forbidden: "+name)
         need(not any(part.lower() in ("private-keys-v1.d","secring.gpg","gnupg","passphrase") for part in PurePosixPath(name).parts),"private material path forbidden")
         need("PRIVATE KEY BLOCK" not in name.upper(),"private key path forbidden")
         if name in exclude: continue
@@ -47,6 +47,45 @@ REPO_PATHS=(
     re.compile(r"delta-indexes/[A-Za-z0-9+_=-]{2}/[A-Za-z0-9+_=-]+\.index"),
 )
 REPO_FIXED={"config","summary","summary.sig","summary.idx","summary.idx.sig"}
+def normalize_local_repo(root):
+    # Only the fresh private copy of an idle OSTree repository can have its
+    # zero-byte local advisory lock removed. It is not served metadata.
+    # The computed uncompressed cache is local-only, never served. Reject any
+    # unexpected entry before removing it from the fresh idle copy.
+    root=Path(root)
+    lock=root/".lock"
+    if lock.exists() or lock.is_symlink():
+        need(not lock.is_symlink() and lock.is_file() and lock.stat().st_size==0 and lock.stat().st_nlink==1,"unexpected local OSTree .lock")
+        lock.unlink()
+        print("Excluded exact empty local OSTree advisory lock (.lock).")
+    cache=root/"uncompressed-objects-cache"
+    if cache.exists() or cache.is_symlink():
+        need(not cache.is_symlink() and cache.is_dir(),"unexpected local OSTree cache")
+        dirs=[];files=[]
+        for prefix in cache.iterdir():
+            need(not prefix.is_symlink() and prefix.is_dir() and re.fullmatch(r"[0-9a-f]{2}",prefix.name),"unexpected local OSTree cache prefix")
+            dirs.append(prefix)
+            for entry in prefix.iterdir():
+                need(not entry.is_symlink() and entry.is_file() and entry.stat().st_nlink==1 and re.fullmatch(r"[0-9a-f]{62}\.file",entry.name),"unexpected local OSTree cache object")
+                files.append(entry)
+        for entry in files: entry.unlink()
+        for prefix in dirs: prefix.rmdir()
+        cache.rmdir()
+        print("Excluded validated local OSTree cache objects:",len(files))
+
+def restore_local_repo_dirs(root):
+    # Regular-file-only transport deliberately omits empty operational dirs.
+    # OSTree 2024.1 ostree-repo.c defines these exact state dirs at init.
+    # Restore only absent or empty local dirs, never a remote ref or object.
+    root=Path(root)
+    need(root.is_dir() and not root.is_symlink(),"invalid repository root")
+    for name in ("tmp","extensions","state","refs/remotes","refs/mirrors"):
+        target=root/name
+        need(target.parent.is_dir() and not target.parent.is_symlink(),"invalid state parent")
+        if target.exists() or target.is_symlink():
+            need(target.is_dir() and not target.is_symlink() and not any(target.iterdir()),"unexpected local repository state")
+        else: target.mkdir()
+
 def validate_repo(root, signed):
     root=Path(root)
     listing=inventory(root)
@@ -57,7 +96,9 @@ def validate_repo(root, signed):
     need(cfg.read(root/"config") and set(cfg.sections())=={"core"},"unexpected repository configuration sections")
     core=cfg["core"]
     need(core.get("mode")=="archive-z2" and core.get("repo_version")=="1","unexpected OSTree repository format")
-    need(set(core) <= {"mode","repo_version","min-free-space-percent","min-free-space-size"},"unexpected repository configuration key")
+    allowed={"mode","repo_version","min-free-space-percent","min-free-space-size","indexed-deltas"}
+    need(set(core) <= allowed,"unexpected repository configuration keys: "+",".join(sorted(set(core)-allowed)))
+    if "indexed-deltas" in core: need(core.getboolean("indexed-deltas"),"unexpected indexed-deltas configuration")
     commit=(root/"refs/heads"/APP_REF).read_text().strip()
     need(re.fullmatch(r"[0-9a-f]{64}",commit),"invalid app ref")
     object_base="objects/"+commit[:2]+"/"+commit[2:]
@@ -114,7 +155,9 @@ def extract(archive_path, destination, expected):
 
 if __name__=="__main__":
     mode=sys.argv[1]
-    if mode=="validate-transfer": print(validate_shape(sys.argv[2],"transfer"))
+    if mode=="normalize-local-repo": normalize_local_repo(sys.argv[2])
+    elif mode=="restore-local-repo-dirs": restore_local_repo_dirs(sys.argv[2])
+    elif mode=="validate-transfer": print(validate_shape(sys.argv[2],"transfer"))
     elif mode=="validate-site": print(validate_shape(sys.argv[2],"site"))
     elif mode=="inventory": print(json.dumps(inventory(sys.argv[2]),sort_keys=True))
     elif mode=="archive": print(archive(sys.argv[2],sys.argv[3]))

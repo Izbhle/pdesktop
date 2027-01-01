@@ -4,6 +4,8 @@
 set -euo pipefail
 umask 077
 export LC_ALL=C
+# Keep the exact checkout immutable even when importing release validators.
+export PYTHONDONTWRITEBYTECODE=1
 test "$(id -u)" != 0
 test -z "${QTWEBENGINE_DISABLE_SANDBOX:-}${QTWEBENGINE_CHROMIUM_FLAGS:-}${QTWEBENGINE_REMOTE_DEBUGGING:-}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -99,6 +101,34 @@ web="$tmp/web"
 mkdir "$web"
 prior="$tmp/prior"
 candidate="$tmp/candidate"
+# Exercise the exact future first-store transfer allowlist against REAL
+# archive-z2 output of the same finalized payload, with no second build,
+# durable key or publication. This is only disposable local proof.
+flatpak build-export --exclude='/lib/debug/*' "$tmp/unsigned-shape" "$tmp/build" test
+flatpak build-update-repo "$tmp/unsigned-shape"
+cp -a --no-preserve=links "$tmp/unsigned-shape" "$tmp/unsigned-shape-regular"
+python3 release/test_store_artifact.py normalize-local-repo "$tmp/unsigned-shape-regular"
+python3 - "$tmp/unsigned-shape-regular" <<'PY'
+import sys
+sys.path.insert(0,"release")
+from test_store_artifact import validate_repo,archive,extract,inventory
+from pathlib import Path
+root=Path(sys.argv[1])
+commit=validate_repo(root,False)
+print("Actual unsigned first-store transfer structure verified:",commit)
+archive_path=root.parent/"unsigned-shape.tar.gz"
+destination=root.parent/"unsigned-shape-extracted"
+assert extract(archive_path,destination,archive(root,archive_path))==inventory(root)
+assert validate_repo(destination,False)==commit
+print("Actual unsigned archive round trip verified:",commit)
+PY
+python3 release/test_store_artifact.py restore-local-repo-dirs "$tmp/unsigned-shape-extracted"
+ostree --repo="$tmp/unsigned-shape-extracted" fsck
+ostree --repo="$tmp/unsigned-shape-regular" fsck
+ostree --repo="$tmp/unsigned-shape-regular" prune --refs-only --no-prune >"$tmp/shape-prune.log"
+cat "$tmp/shape-prune.log"
+grep -E 'No unreachable objects|Unreachable objects: 0' "$tmp/shape-prune.log"
+rm -rf "$tmp/unsigned-shape" "$tmp/unsigned-shape-regular"
 flatpak build-export --subject="PDesktop ephemeral proof source $source_sha" --exclude='/lib/debug/*' --gpg-sign="$fpr" --gpg-homedir="$gpg_home" "$prior" "$tmp/build" test
 flatpak build-update-repo --gpg-sign="$fpr" --gpg-homedir="$gpg_home" "$prior"
 old="$(ostree --repo="$prior" rev-parse "$ref")"
@@ -126,6 +156,15 @@ cp -a "$candidate" "$tmp/no-delta"
 flatpak build-update-repo --generate-static-deltas --static-delta-jobs=2 --gpg-sign="$fpr" --gpg-homedir="$gpg_home" "$candidate"
 test -d "$candidate/deltas"
 test -s "$candidate/summary.sig"
+cp -a --no-preserve=links "$candidate" "$tmp/signed-shape-regular"
+python3 release/test_store_artifact.py normalize-local-repo "$tmp/signed-shape-regular"
+python3 - "$tmp/signed-shape-regular" <<'PY'
+import sys
+sys.path.insert(0,"release")
+from test_store_artifact import validate_repo
+print("Actual signed first-store repository structure verified:",validate_repo(sys.argv[1],True))
+PY
+rm -rf "$tmp/signed-shape-regular"
 printf 'Candidate with deltas: '; python3 scripts/signed-local-evidence.py size "$candidate"
 ostree --repo="$candidate" summary --view
 sha256sum "$prior/summary" "$prior/summary.sig" "$candidate/summary" "$candidate/summary.sig" "$tmp/payload.json"
@@ -306,5 +345,9 @@ printf 'Final published-tree simulation: '; python3 scripts/signed-local-evidenc
 tar -czf "$tmp/site.tar.gz" -C "$web" .
 printf 'Compressed archive bytes: '; stat -c %s "$tmp/site.tar.gz"
 grep -E 'GET /(repo/(summary|summary.sig|objects/|deltas/)|proof.flatpak)' "$tmp/http.log" | tail -n 30
-test -z "$(git status --porcelain --untracked-files=all)"
+if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
+  git status --porcelain --untracked-files=all
+  echo 'Signed-local proof modified exact source checkout.' >&2
+  exit 1
+fi
 echo 'Signed local proof passed: exact payload, update, independent key/signature/corruption failures and installed full regression.'

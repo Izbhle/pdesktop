@@ -1,4 +1,4 @@
-# First PDesktop test store preparation (disabled)
+# First PDesktop secured test store source
 
 Version 0.1.0 is the planned first regular development test version, not an
 existing release. The expected GitHub Pages project URL is
@@ -7,35 +7,47 @@ existing development app ref is `app/io.github.izbhle.pdesktop.Dev/x86_64/test`.
 No official Flathub catalog submission, production deployment, or runtime
 mirroring. The genuine Mail, Calendar and Lumo baseline remains unchanged.
 
-## Inert source and authority boundary
+## Source activation and authority boundary
 
-`release/test-store-trust.json` is disabled. Its intended URL is not authority.
-The staged workflow contains **literal false gates on every job**, only a
-future manual dispatch trigger, no tag/push/comment/PR release trigger and no
-actual tag creation, credential, upload, or Pages setting change. The
-read-only source validation workflow executes deterministic rejection tests on
-PR/main. Final trust configuration requires the actual owner public-only
-certificate and full primary/signing-subkey fingerprints, independent
-validation and an assessed staged profile. No fake or reusable proof key. Owner-supplied public cert is pinned by exact SHA-256 b63670fa33773399f412c4cf67ba959e8db268528d4757a36b43844cf8d6e5bf and independently confirmed full RSA3072 primary 61F60A6E95915ED10A9650EF2B2125B4B8495028 (certification-only, 2-year validity from creation) and signing subkey F0E8E343C278D1BD69DED7A8B18A082D09238292 (signing-only, 1-year validity from creation). Actual public-only packet shape, self/binding signatures and current expiry are checked. The trust configuration remains disabled.
+The first-store trust configuration pins the actual owner public-only
+certificate and full primary/signing-subkey fingerprints. The owner attested
+direct configuration of the GitHub Pages Actions source and selected-main-only
+signing and Pages environments, with protected-subkey and passphrase secrets.
+The source cannot independently inspect those settings or secret values; no
+credential handling or publication occurs in source-validation CI. Owner
+settings must actually permit the protected isolated signer and deployment jobs.
 
-A separately authorized activation must review the exact control workflow,
-configure the signing environment, pin the approved release issue identity,
-enable the guard, and replace the literal-false gates with assessed dependency
-conditions. No actual deployment or secret handling is authorized by this
-source preparation. Future tag creation is distinct from deployment and
-must never move/overwrite a tag. Use one immutable regular version tag.
-The first store accepts only a verified absent receipt and v0.1.0; it
-refuses an existing store, even with a valid prior receipt, until a separately
-assessed retention/update publication path is prepared.
+The exact activation review and subsequent separate assessed ready registry
+are required before any operational request. The workflow accepts only an
+owner-created exact merged activation PR Conversation trigger; no tag/push/PR
+executable-context release trigger. The read-only source-validation workflow
+executes deterministic rejection tests on PR/main and verifies complete initial
+absence just on the exact activation PR and merge, with contents:read and
+deployments:read only. It checks eight exact HTTPS 404 paths and empty
+deployment history without signing or mutation.
+
+Owner-supplied public cert SHA-256:
+`b63670fa33773399f412c4cf67ba959e8db268528d4757a36b43844cf8d6e5bf`.
+RSA3072 primary (certification-only, two-year validity from creation):
+`61F60A6E95915ED10A9650EF2B2125B4B8495028`.
+RSA3072 signing-only subkey (one-year validity from creation):
+`F0E8E343C278D1BD69DED7A8B18A082D09238292`.
+Actual public-only packet shape, self/binding signatures and current expiry
+are checked. No fake or reusable proof key.
+
+Source activation is not a tag or deployment. Actual tag creation is distinct
+from deployment and must never move/overwrite a tag. Use one immutable
+regular version tag. The first store accepts only a verified absent receipt
+and v0.1.0; it refuses an existing store, even with a valid prior receipt,
+until a separately assessed retention/update publication path is prepared.
 
 ## Future request and proof
 
-A canonical unedited owner-authored comment on the specifically activated
-release issue supplies the exact grammar (one line per field, without a
+A canonical unedited owner-authored top-level comment on the specifically pinned, merged activation PR #22 Conversation (REST issue ID 7438044251) supplies the exact grammar (one line per field, without a
 trailing newline):
 
 ```text
-PDesktop test release request v1
+PDesktop test tag request v1
 Tag: v0.1.0
 Source: <exact merged source SHA>
 PR: <source pull request number>
@@ -45,6 +57,10 @@ Ordinary: <exact main Verify development baseline run ID>
 Security: <exact main Security run ID>
 Signed-proof: <exact main Signed local Flatpak proof run ID>
 Release-validation: <exact main Test-store source validation run ID>
+PR-Ordinary: <exact reviewed-head PR Verify development baseline run ID>
+PR-Security: <exact reviewed-head PR Security run ID>
+PR-Signed-proof: <exact reviewed-head PR Signed local Flatpak proof run ID>
+PR-Release-validation: <exact reviewed-head PR Test-store source validation run ID>
 Prior-receipt: none
 ```
 
@@ -55,14 +71,14 @@ PDesktop independent verdict: APPROVE
 Head: <exact reviewed PR head SHA>
 ```
 
-A future dispatch uses only its comment ID. Admission verifies owner/repository
+The separate later publication request begins `PDesktop test publication request v1`, repeats all exact evidence, and adds `Tag-request: <tag-only comment ID>` and `Tag-run: <successful tag-only run ID>`. The tag-only workflow uses only contents:write for creating one immutable annotated ref after independent read-only admission. No sign/publish jobs on that workflow. Publication checks exact tag annotation, tag-only actual successful mutation job and prior owner request. A created Conversation event uses its exact comment ID and corroborates server-side immutable body/actor/parent. Admission verifies owner/repository
 numeric identity and parent/author, grammar, unedited chronology, immutable annotated tag
 resolution, exact reviewed merge and tree, independent review anchor, four
-successful exact main CI runs predating request, selected source equal to the exact current independently reviewed control main and app version. A fresh exact first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
+successful exact reviewed-head PR CI runs predating merge and four exact main CI runs predating request, selected source equal to the exact current independently reviewed control main and app version. A fresh exact owner-created Conversation first-attempt workflow run with matching owner ID, workflow path, control SHA and request-specific title is required; any duplicate request run is refused.
 The coordinator verifies independent Reviewer evidence and actual applicable
 authority; a GitHub COMMENT alone does not establish a separate human reviewer.
 Request, tag, source and signed prior receipt are revalidated before publish,
-with serialized non-canceling release concurrency and stale/replay/duplicate
+with a shared serialized release concurrency group only for the corresponding owner/PR/operation prefilter; unrelated comments and the nonmatching workflow use unique run groups and stale/replay/duplicate
 rejection. A missing/nonverified prior state is not accepted except verified
 404 on the receipt/signature, root, descriptors, public cert and repository metadata plus no Pages deployment history and independently assessed initial absence.
 

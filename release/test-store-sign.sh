@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Future signing-only job. Never execute the candidate or expose private data.
 set -euo pipefail
+export PYTHONDONTWRITEBYTECODE=1
 umask 077
 export LC_ALL=C
 test "${GITHUB_ACTIONS:-}" = true
-test "${GITHUB_EVENT_NAME:-}" = workflow_dispatch
+test "${GITHUB_EVENT_NAME:-}" = issue_comment
 python3 - <<'PY'
 import sys,json
 sys.path.insert(0,"release")
@@ -75,6 +76,7 @@ app=io.github.izbhle.pdesktop.Dev
 ref="app/$app/x86_64/test"
 commit="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$tmp/input/build.json")"
 test "$(python3 release/test_store_artifact.py validate-transfer "$tmp/input")" = "$commit"
+python3 release/test_store_artifact.py restore-local-repo-dirs "$tmp/input/repo"
 ostree --repo="$tmp/input/repo" fsck
 ostree --repo="$tmp/input/repo" prune --refs-only --no-prune >"$tmp/prune.log"
 grep -E 'No unreachable objects|Unreachable objects: 0' "$tmp/prune.log"
@@ -89,6 +91,7 @@ idx="$(sha256sum "$tmp/input/repo/summary.idx"|cut -d' ' -f1)"
 test -s "$tmp/input/repo/summaries/$idx.idx.sig"
 mkdir "$tmp/site"
 cp -a --no-preserve=links "$tmp/input/repo" "$tmp/site/repo"
+python3 release/test_store_artifact.py normalize-local-repo "$tmp/site/repo"
 cp "$tmp/input/payload.json" "$tmp/site/payload.json"
 cp "$cert" "$tmp/site/pdesktop-test-public.asc"
 touch "$tmp/site/.nojekyll"
