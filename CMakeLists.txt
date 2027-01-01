@@ -14,6 +14,7 @@ qt_add_resources(pdesktop "lumo_window_icon" PREFIX "/" FILES assets/io.github.i
 target_link_libraries(pdesktop PRIVATE navigation Qt6::Widgets Qt6::WebEngineWidgets Qt6::DBus Qt6::Network)
 install(TARGETS pdesktop RUNTIME DESTINATION bin)
 install(FILES packaging/io.github.izbhle.pdesktop.Dev.desktop DESTINATION share/applications)
+install(FILES packaging/io.github.izbhle.pdesktop.Dev.metainfo.xml DESTINATION share/metainfo)
 # Rasterize original local SVG sources inside the SDK. Host-side Flatpak
 # export validation needs only its ordinary PNG decoder, not an SVG loader.
 qt_add_executable(render_notification_icon tools/render-notification-icon.cpp)
@@ -28,6 +29,11 @@ foreach(service mail calendar lumo)
     VERBATIM)
   list(APPEND notification_icons "${icon_png}")
 endforeach()
+set(app_icon "${CMAKE_CURRENT_BINARY_DIR}/io.github.izbhle.pdesktop.Dev.png")
+add_custom_command(OUTPUT "${app_icon}"
+  COMMAND render_notification_icon "${CMAKE_CURRENT_SOURCE_DIR}/assets/io.github.izbhle.pdesktop.Dev.svg" "${app_icon}"
+  DEPENDS render_notification_icon "${CMAKE_CURRENT_SOURCE_DIR}/assets/io.github.izbhle.pdesktop.Dev.svg" VERBATIM)
+list(APPEND notification_icons "${app_icon}")
 add_custom_target(notification_icons ALL DEPENDS ${notification_icons})
 install(FILES ${notification_icons} DESTINATION share/icons/hicolor/128x128/apps)
 install(FILES LICENSE NOTICE.md DESTINATION share/doc/pdesktop)

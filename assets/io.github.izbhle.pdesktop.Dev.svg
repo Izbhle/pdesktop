@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="#26364a"/>
+  <g fill="#e1ede8"><rect x="27" y="30" width="74" height="16" rx="5"/><rect x="27" y="56" width="47" height="16" rx="5"/><rect x="27" y="82" width="61" height="16" rx="5"/></g>
+</svg>

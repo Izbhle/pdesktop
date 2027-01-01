@@ -7,6 +7,7 @@ PDesktop (working name) is an independent Linux desktop suite for accessing Prot
 The initial development baseline opens the genuine Mail, Calendar and Lumo pages in independent windows; it is not a finished mail client. No release is available.
 
 - [Development build and verification](docs/development.md)
+- [Disposable signed local proof](docs/signed-local.md)
 - [Source security checks and provenance](docs/security.md)
 - [Development change notes](CHANGELOG.md)
 - [License](LICENSE) and [third-party notices](NOTICE.md)
