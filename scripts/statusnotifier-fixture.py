@@ -110,6 +110,7 @@ class Watcher(dbus.service.Object):
                 props = dbus.Interface(proxy, PROPS)
                 tooltip = props.Get(ITEM, "ToolTip", timeout=1)
                 label = str(tooltip[2])
+                label=label.split(" — ",1)[0]
                 if label not in ("PDesktop Mail", "PDesktop Calendar"):
                     return True
                 name = label.removeprefix("PDesktop ")

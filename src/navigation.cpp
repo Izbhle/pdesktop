@@ -49,6 +49,14 @@ Route classify(Service source, const QUrl &url, bool fixture, bool mainFrame, bo
     return Route::Block;
 }
 Service target(Route route) { return route == Route::Calendar ? Service::Calendar : Service::Mail; }
+std::optional<Service> supportedOrigin(const QUrl &url,bool fixture)
+{
+    if(!validOrigin(url,fixture))return std::nullopt;
+    for(const auto &entry:registry)
+        if(url.host(QUrl::FullyEncoded)==QString::fromLatin1(fixture?entry.fixtureHost:entry.host))
+            return entry.service;
+    return std::nullopt;
+}
 bool allowedFixtureNavigation(const QUrl &url)
 {
     return validOrigin(url, true)

@@ -7,7 +7,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
 app=io.github.izbhle.pdesktop.Dev
 tmp="$(mktemp -d)"
-trap 'for pid in ${weston_pid:-} ${watcher_pid:-} ${tray_pid:-}; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
+trap 'for pid in ${weston_pid:-} ${watcher_pid:-} ${tray_pid:-} ${portal_pid:-}; do kill "$pid" 2>/dev/null || true; done; rm -rf "$tmp"' EXIT
 export XDG_RUNTIME_DIR="$tmp/runtime"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -84,3 +84,19 @@ cat "$tmp/tray.log" "$tmp/watcher.log"
 grep -q 'Tray fixture passed:' "$tmp/tray.log"
 grep -q 'two distinct registered tray items and four service actions each' "$tmp/watcher.log"
 grep -q 'independent removal and renewed registration' "$tmp/watcher.log"
+/usr/bin/python3 scripts/notification-portal-fixture.py >"$tmp/portal.log" 2>&1 &
+portal_pid=$!
+for _ in $(seq 1 50); do
+  grep -q 'notification portal ready' "$tmp/portal.log" && break
+  sleep .2
+done
+grep -q 'notification portal ready' "$tmp/portal.log"
+if ! flatpak run --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-notifications >"$tmp/notification.log" 2>&1; then
+  cat "$tmp/notification.log" "$tmp/portal.log"
+  exit 1
+fi
+cat "$tmp/notification.log" "$tmp/portal.log"
+grep -q 'Notification fixture passed:' "$tmp/notification.log"
+grep -q 'same-tag replacement and independent services' "$tmp/portal.log"
+grep -q 'final withdrawal and no active notices' "$tmp/portal.log"
+if grep -q 'PRIVATE_MARKER_NOT_FOR_NATIVE\|unexpected payload' "$tmp/portal.log" "$tmp/notification.log"; then exit 1; fi
