@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "enabled": true,
-  "control_pr": 24,
-  "control_issue_id": 7441086781,
+  "control_pr": 25,
+  "control_issue_id": 7441821814,
   "source": "43ad6489f9dea1af8dcd4235114b0223cde2dfc4",
   "tag": "v0.1.1",
   "tag_object": "e960c479c9ec7f96fb1c1c695015622aabfe18e9",
@@ -31,5 +31,10 @@
       "sha256": "8379a286ddc7e697786988bb0a8edde40cb3841e4a1b6bddfe3089c9e006fc4c",
       "expires": "2027-01-03T01:12:25Z"
     }
-  }
+  },
+  "previous_control": "73a434a52ca8b03c4112ee4cdb01f48d90995d13",
+  "previous_control_pr": 24,
+  "previous_control_review": 6587560120,
+  "previous_control_head": "00ae2b660b6831082947375b1aa964deadc85917",
+  "previous_control_validation": 53236444272
 }

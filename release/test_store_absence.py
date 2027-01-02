@@ -23,7 +23,11 @@ def main():
         sha=os.environ["GITHUB_SHA"]
         # This first-store readiness is required on the exact activation merge,
         # not unrelated future main revisions after publication.
-        pr=json.loads(fetch(API+"/pulls/23"))
+        try:
+            pr=json.loads(fetch(API+"/pulls/23",os.environ["GH_TOKEN"]))
+        except Exception as exc:
+            from test_store_gate import Denied
+            raise Denied("historical activation PR identity lookup failed: "+(str(exc) if isinstance(exc,Denied) else type(exc).__name__)) from None
         need(pr.get("number")==23 and pr.get("user",{}).get("id")==5260595 and pr.get("base",{}).get("ref")=="main" and pr.get("base",{}).get("repo",{}).get("id")==1520474093 and pr.get("head",{}).get("repo",{}).get("id")==1520474093 and pr.get("merged") is True,"activation PR identity unavailable")
         if pr.get("merge_commit_sha")!=sha:
             print("Initial-store readiness not applicable to unrelated main revision:",sha)

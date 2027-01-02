@@ -41,7 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 release/test_store_absence.py
   verify-deployment-recovery:
-    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 24 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 25 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
