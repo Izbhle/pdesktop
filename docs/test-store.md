@@ -1,7 +1,6 @@
 # First PDesktop secured test store source
 
-Version 0.1.0 is the planned first regular development test version, not an
-existing release. The expected GitHub Pages project URL is
+Version 0.1.1 is the planned first published development test version. The immutable 0.1.0 tag remains unchanged after its secret-free build failed before signing; it was never published. The expected GitHub Pages project URL is
 `https://izbhle.github.io/pdesktop/` (not activated or verified live). The
 existing development app ref is `app/io.github.izbhle.pdesktop.Dev/x86_64/test`.
 No official Flathub catalog submission, production deployment, or runtime
@@ -38,17 +37,17 @@ are checked. No fake or reusable proof key.
 Source activation is not a tag or deployment. Actual tag creation is distinct
 from deployment and must never move/overwrite a tag. Use one immutable
 regular version tag. The first store accepts only a verified absent receipt
-and v0.1.0; it refuses an existing store, even with a valid prior receipt,
+and exactly v0.1.1 with the verified prior failed pre-signing attempt; it refuses an existing store, even with a valid prior receipt,
 until a separately assessed retention/update publication path is prepared.
 
 ## Future request and proof
 
-A canonical unedited owner-authored top-level comment on the specifically pinned, merged activation PR #22 Conversation (REST issue ID 7438044251) supplies the exact grammar (one line per field, without a
+A canonical unedited owner-authored top-level comment on the specifically pinned, merged activation PR #23 Conversation (REST issue ID 7439711408) supplies the exact grammar (one line per field, without a
 trailing newline):
 
 ```text
 PDesktop test tag request v1
-Tag: v0.1.0
+Tag: v0.1.1
 Source: <exact merged source SHA>
 PR: <source pull request number>
 Review: <exact independent review anchor ID>

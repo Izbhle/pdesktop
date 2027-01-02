@@ -46,7 +46,7 @@ def main():
     sha=os.environ["ADMITTED_SOURCE"]
     comment_id=int(os.environ["ADMITTED_REQUEST_ID"])
     tag=os.environ["ADMITTED_TAG"]
-    need(re.fullmatch(SHA,sha) and sha==os.environ.get("GITHUB_SHA") and sha==os.environ.get("GITHUB_WORKFLOW_SHA") and positive(comment_id) and positive(run_id) and tag=="v0.1.0","tag-only admitted values invalid")
+    need(re.fullmatch(SHA,sha) and sha==os.environ.get("GITHUB_SHA") and sha==os.environ.get("GITHUB_WORKFLOW_SHA") and positive(comment_id) and positive(run_id) and tag==FIRST_TAG,"tag-only admitted values invalid")
     body=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     parsed=parse(body.get("comment",{}).get("body"))
     need(parsed["kind"]=="tag" and parsed["source"]==sha and parsed["tag"]==tag and parsed["pr"]==trust["release_issue_number"],"event tag-only admission mismatch")
@@ -62,6 +62,8 @@ def main():
     get=lambda path:json.loads(fetch(API+path,token))
     identity(trust,get(""))
     need(get("/branches/main")["commit"]["sha"]==sha,"main moved before tag")
+    failed_ref=get("/git/ref/tags/"+FAILED_FIRST["tag"])
+    need(failed_ref.get("object",{}).get("type")=="tag" and failed_ref["object"].get("sha")==FAILED_FIRST["tag_object"],"failed immutable tag changed before recovery tag")
     refpath="/git/ref/tags/"+tag
     need(fetch(API+refpath,token,allow_absent=True) is None,"tag already exists")
     message=tag_annotation({**parsed,"request_id":comment_id},run_id)

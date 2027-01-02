@@ -66,6 +66,9 @@ def main():
     issue=get(f"/issues/{trust['release_issue_number']}")
     comment=get(f"/issues/comments/{ident}")
     admitted=request(trust,repo,issue,comment,ident)  # never print unfiltered issue/comment
+    failed_at=recovery_history(trust,repo,get)
+    no_conflicting_publication(trust,get,run_id if kind=="publication" else None)
+    need(time(admitted["requested_at"])>time(failed_at),"recovery request predates old failure")
     event(trust,json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()),kind,ident,comment)
     need(admitted["source"]==main,"selected source must equal exact current independently reviewed control main")
     tag_data=fetch(API+"/git/ref/tags/"+admitted["tag"],token,allow_absent=True)
@@ -103,6 +106,7 @@ def main():
     version_xml=ET.fromstring(base64.b64decode(metadata["content"])).find("releases/release").attrib["version"]
     tree=lambda sha:get("/git/commits/"+sha)["tree"]["sha"]
     source(admitted,tag_sha,pr,review,relation,runs,version_xml,tree(admitted["head"]),tree(admitted["source"]))
+    need([p["sha"] for p in get("/git/commits/"+main)["parents"]]==[FAILED_FIRST["source"],admitted["head"]],"recovery merge does not directly extend failed immutable source")
     cert=Path(trust["public_certificate"])
     with tempfile.TemporaryDirectory() as home:
         validate_public(trust,cert,home)
