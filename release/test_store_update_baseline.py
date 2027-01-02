@@ -80,7 +80,7 @@ def history():
         elif d["id"]==9021151338:
             need(d["sha"]=="f943ff259bb77807a198e8d04358a30b4199f9b7" and [(x["id"],x["state"]) for x in statuses]==[(26411841618,"failure"),(26411834966,"in_progress"),(26411833597,"queued"),(26411833049,"waiting")],"second failed deployment differs")
         else:
-            need(d["sha"]==P["hosting_control"] and statuses[0]["state"]=="success" and statuses[0].get("environment_url")==P["url"] and str(P["live_deployment_run"]) in statuses[0]["log_url"],"successful baseline deployment differs")
+            need(d["id"]==P["live_deployment_id"] and d["sha"]==P["hosting_control"] and [[x["id"],x["state"]] for x in statuses]==P["live_deployment_statuses"] and statuses[0]["state"]=="success" and statuses[0].get("environment_url")==P["url"] and statuses[0]["log_url"]==f"https://github.com/Izbhle/pdesktop/actions/runs/{P['live_deployment_run']}/job/{P['live_deploy_job']}","successful baseline deployment differs")
             print("Actual latest live deployment ID/status inventory:",d["id"],[(x["id"],x["state"]) for x in statuses])
     print("Exact three prior deployment histories and latest successful baseline run verified.")
 if __name__=="__main__":

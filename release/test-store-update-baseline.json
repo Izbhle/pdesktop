@@ -20,5 +20,28 @@
   "inventory_count": 72,
   "live_deployment_request": 8304329878,
   "live_deploy_job": 165006965631,
-  "live_verify_job": 165007098786
+  "live_verify_job": 165007098786,
+  "live_deployment_id": 9021885145,
+  "live_deployment_statuses": [
+    [
+      26414472253,
+      "success"
+    ],
+    [
+      26414465700,
+      "in_progress"
+    ],
+    [
+      26414456450,
+      "queued"
+    ],
+    [
+      26414456426,
+      "queued"
+    ],
+    [
+      26414455827,
+      "waiting"
+    ]
+  ]
 }

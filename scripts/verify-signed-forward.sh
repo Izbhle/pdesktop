@@ -12,7 +12,7 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
 source_sha="$(git rev-parse HEAD)"
 test "$source_sha" = "${EXPECTED_SOURCE:?exact source required}"
-test -z "$(git status --porcelain --untracked-files=all)"
+if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then git status --porcelain --untracked-files=all; echo "Forward proof checkout not clean" >&2; exit 1; fi
 printf 'Exact checked-out source: %s\n' "$source_sha"
 app=io.github.izbhle.pdesktop.Dev
 ref=app/$app/x86_64/test

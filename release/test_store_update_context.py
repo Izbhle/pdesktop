@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Scope update proof to exact owner PR36 and the actual merged revision."""
-import json,os,subprocess
+import json,os,subprocess,sys
+sys.dont_write_bytecode=True
 from pathlib import Path
 from test_store_admit import API,fetch
 from test_store_gate import need
