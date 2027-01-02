@@ -11,6 +11,7 @@ other="$app.Other"
 cleanup() {
   status=$?
   trap - EXIT
+  if [[ -n "${weston_pid:-}" ]]; then kill "$weston_pid" 2>/dev/null || true; fi
   flatpak kill "$app" >/dev/null 2>&1 || true
   for id in "$app" "$other"; do
     flatpak uninstall --user --noninteractive -y --delete-data "$id" >/dev/null 2>&1 || true
@@ -30,17 +31,43 @@ cleanup() {
 }
 trap cleanup EXIT
 export XDG_RUNTIME_DIR="$tmp/runtime" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data"
-export QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="*.debug=false" XDG_CURRENT_DESKTOP=GNOME
+export QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="*.debug=false" XDG_CURRENT_DESKTOP=GNOME GDK_BACKEND=wayland
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"
 printf '[Wallet]\nEnabled=false\n' >"$XDG_CONFIG_HOME/kwalletrc"
 mkdir -p "$XDG_CONFIG_HOME/xdg-desktop-portal"
-printf '[preferred]\ndefault=gtk\norg.freedesktop.impl.portal.Secret=gnome-keyring\n' >"$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf"
-dbus-update-activation-environment XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME QT_QPA_PLATFORM QT_LOGGING_RULES XDG_CURRENT_DESKTOP
+printf '[preferred]\ndefault=gtk;\norg.freedesktop.impl.portal.Secret=gnome-keyring;\n' >"$XDG_CONFIG_HOME/xdg-desktop-portal/gnome-portals.conf"
+# Supply a private Wayland display before any portal service activation.
+weston --backend=headless-backend.so --socket=drive-readiness --idle-time=0 --log="$tmp/weston.log" &
+weston_pid=$!
+export WAYLAND_DISPLAY=drive-readiness
+for _ in $(seq 1 50); do
+  [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
+  sleep .2
+done
+test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+dbus-update-activation-environment XDG_RUNTIME_DIR XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME QT_QPA_PLATFORM QT_LOGGING_RULES XDG_CURRENT_DESKTOP GDK_BACKEND WAYLAND_DISPLAY
 # Fresh disposable runner keyring only. No user/Proton credentials touched.
-python3 -c 'import secrets; print(secrets.token_urlsafe(32))' | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1 || true
+# Keep startup diagnostics private; only distinguish success/failure categories.
+if python3 -c 'import secrets; print(secrets.token_urlsafe(32))' | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; then
+  echo 'PASS disposable gnome-keyring unlock command completed'
+else
+  echo 'BLOCKED disposable gnome-keyring unlock command failed'
+fi
+# Interface presence is not proof of working storage. Observe both front and
+# the selected backend before the independent synthetic application probe.
+if timeout 20 gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Secret version >"$tmp/portal-interface" 2>/dev/null && grep -Eq 'uint32 [1-9]' "$tmp/portal-interface"; then
+  echo 'PASS actual Secret portal frontend interface available'
+else
+  echo 'BLOCKED Secret portal frontend interface unavailable'
+fi
+if timeout 20 gdbus introspect --session --dest org.freedesktop.impl.portal.Secret --object-path /org/freedesktop/portal/desktop >"$tmp/backend-interface" 2>/dev/null && grep -Fq 'org.freedesktop.impl.portal.Secret' "$tmp/backend-interface"; then
+  echo 'PASS actual gnome-keyring Secret backend interface available'
+else
+  echo 'BLOCKED gnome-keyring Secret backend interface unavailable'
+fi
 python3 -B "$src/test_adapter.py"
 mkdir "$tmp/fixture"
-cp "$src/"{manifest.json,gateway.py,adapter.py,fake_cli.py,secret-probe.ts} "$tmp/fixture/"
+cp "$src/"{manifest.json,gateway.py,adapter.py,fake_cli.py,secret-probe.ts,libsecret-probe.c} "$tmp/fixture/"
 curl --fail --silent --show-error --location --proto '=https' --max-time 120 'https://proton.me/download/drive/cli/0.9.0/linux-x64/proton-drive' -o "$tmp/fixture/proton-drive"
 printf '%s  %s\n' '3533025ba69ae112b64e3e01fbcc1ad0688136a4043f6cf6a72886967d85fdcd9ec235479c2e113171614be5225bfba93427509a05ca5aa6071d924fa7e91ca8' "$tmp/fixture/proton-drive" | sha512sum -c
 curl --fail --silent --show-error --location --proto '=https' --max-time 120 'https://github.com/oven-sh/bun/releases/download/bun-v1.4.5/bun-linux-x64.zip' -o "$tmp/bun.zip"
@@ -75,6 +102,18 @@ for command in 'auth login' 'auth logout' 'filesystem list' 'filesystem info' 'f
 done
 test "$(flatpak run --user --unshare=network --command=bun "$app" --version)" = 1.4.5
 echo 'PASS official CLI pinned binary help and Bun 1.4.5 run inside installed fixture with network unshared'
+flatpak run --user --unshare=network --command=sh "$app" -c 'command -v gdbus >/dev/null'
+if timeout 15 flatpak run --user --unshare=network --command=gdbus "$app" call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets --method org.freedesktop.DBus.Peer.Ping >"$tmp/direct-peer" 2>&1; then
+  printf '%s\n' 'Unexpected direct Secret Service accessibility; stop synthetic secret probe.' >&2
+  exit 1
+else
+  echo 'OBSERVED direct Secret Service peer ping not successful (not proof of backend identity)'
+fi
+if timeout 15 flatpak run --user --unshare=network --command=gdbus "$app" call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Secret version >"$tmp/sandbox-portal-interface" 2>/dev/null && grep -Eq 'uint32 [1-9]' "$tmp/sandbox-portal-interface"; then
+  echo 'PASS Secret portal frontend version visible inside actual Flatpak'
+else
+  echo 'BLOCKED Secret portal frontend version unavailable inside actual Flatpak'
+fi
 python3 -B "$src/secret-harness.py"
 cmake -S "$src" -B "$tmp/kio"
 cmake --build "$tmp/kio" -j2
