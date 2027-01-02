@@ -214,7 +214,7 @@ public:
                 [this](Service service){return notificationActive(service);},
                 [this](Service service){if(notificationActive(service))open(service);},
                 [this](Service service){if(service==Service::Mail&&tray_)tray_->setMailDot(true);},
-                [this]{if(tray_)tray_->setMailDot(false);});
+                []{/* Native portal loss does not erase an independent genuine web-event marker. */});
             profile_.setNotificationPresenter([this](std::unique_ptr<QWebEngineNotification> notice){
                 presenter_->present(std::move(notice));
             });
@@ -267,7 +267,10 @@ public:
         if(enabled) permission.grant(); else permission.deny();
         consent_[index(service)]=enabled;
         if(auto *action=consentActions_[index(service)].data()) {
-            const QSignalBlocker blocker(action);action->setChecked(enabled);
+            const QSignalBlocker blocker(action);
+            const bool saved=savedConsent(service);
+            action->setChecked(saved);
+            action->setText(QStringLiteral("Allow private %1 notifications%2").arg(QString::fromLatin1(pdesktop::definition(service).label),saved&&!enabled?QStringLiteral(" (saved; temporarily suspended)"):QString()));
         }
         if(!enabled) {
             if(presenter_)presenter_->clear(service);
@@ -1096,7 +1099,8 @@ private:
             if(!control(QStringLiteral("FixtureAction"),{QStringLiteral("Mail"),QStringLiteral("open"),true}))return;
             busy_=true;QTimer::singleShot(400,this,[this,mail]{
                 if(!manager_.window(mail)||manager_.window(mail)->isVisible()){fail();return;}
-                std::puts("Renderer termination invalidated consent, notice and dot; stale action did not restore it.");
+                std::puts("Renderer termination invalidated active consent, notice and dot; stale action did not restore it.");
+                if(!consent(mail,false)){fail();return;}
                 manager_.stop(mail);
                 advance();
             });break;
@@ -1104,8 +1108,9 @@ private:
             if(manager_.window(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
             manager_.open(mail);advance();break;
         case 29:
-            probe(mail,QStringLiteral("document.querySelector('#fixture')!==null && Notification.permission==='granted'"),[this]{
-                std::puts("Saved explicit notification consent restored on fresh service page.");
+            probe(mail,QStringLiteral("document.querySelector('#fixture')!==null && Notification.permission==='denied'"),[this,mail]{
+                std::puts("Explicit revoke while active grant suspended persisted on fresh service page.");
+                if(!consent(mail,true))return;
                 advance();
             });break;
         case 30:execute(mail,request);break;
