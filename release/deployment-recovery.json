@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "enabled": true,
+  "control_pr": 24,
+  "control_issue_id": 7441086781,
+  "source": "43ad6489f9dea1af8dcd4235114b0223cde2dfc4",
+  "tag": "v0.1.1",
+  "tag_object": "e960c479c9ec7f96fb1c1c695015622aabfe18e9",
+  "publication_run": 53227803096,
+  "publication_request": 8295465583,
+  "publication_pr": 23,
+  "publication_issue_id": 7439711408,
+  "failed_deployment": 9015524792,
+  "failed_status": 26392233557,
+  "progress_status": 26392231149,
+  "app_commit": "fa3fc992f44b665a09b08029c78eff0888807cb05f7342b4e79569c8357da379",
+  "signed_inner_digest": "f5fc45a6270824fc7769cc2a9f51b2d59b65809d00bafec21b64c36a57a0210d",
+  "artifacts": {
+    "18436497790": {
+      "name": "github-pages",
+      "sha256": "26593822309db9375001083aa167f721e47100eaf0057c176cde16d4718111ce",
+      "expires": "2027-01-03T01:16:40Z"
+    },
+    "18435589435": {
+      "name": "signed-site",
+      "sha256": "36df6e52492a30048f412341117930f4713fe5b6d527339bacfc62782e39f90c",
+      "expires": "2027-01-03T01:14:42Z"
+    },
+    "18435743887": {
+      "name": "admission",
+      "sha256": "8379a286ddc7e697786988bb0a8edde40cb3841e4a1b6bddfe3089c9e006fc4c",
+      "expires": "2027-01-03T01:12:25Z"
+    }
+  }
+}
