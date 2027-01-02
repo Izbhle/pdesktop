@@ -41,7 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 release/test_store_absence.py
   verify-deployment-recovery:
-    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 25 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 26 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -55,7 +55,23 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - env:
+      - id: prepare
+        env:
           GH_TOKEN: ${{ github.token }}
           RECOVERY_MODE: ci
+        run: python3 release/test_store_recovery.py
+      - id: upload
+        if: steps.prepare.outputs.prepared == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/accepted-site
+          retention-days: 1
+          include-hidden-files: true
+      - name: Verify actual official packager output (CI only, never deploy)
+        if: steps.prepare.outputs.prepared == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+          RECOVERY_MODE: post-upload
         run: python3 release/test_store_recovery.py

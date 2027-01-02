@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "enabled": true,
-  "control_pr": 25,
-  "control_issue_id": 7441821814,
+  "control_pr": 26,
+  "control_issue_id": 7446041891,
   "source": "43ad6489f9dea1af8dcd4235114b0223cde2dfc4",
   "tag": "v0.1.1",
   "tag_object": "e960c479c9ec7f96fb1c1c695015622aabfe18e9",
@@ -36,5 +36,40 @@
   "previous_control_pr": 24,
   "previous_control_review": 6587560120,
   "previous_control_head": "00ae2b660b6831082947375b1aa964deadc85917",
-  "previous_control_validation": 53236444272
+  "previous_control_validation": 53236444272,
+  "prior_recovery_control": "f943ff259bb77807a198e8d04358a30b4199f9b7",
+  "prior_recovery_pr": 25,
+  "prior_recovery_issue": 7441821814,
+  "prior_recovery_head": "9dd17df32943e17effcf78fbf8fca85947b938b0",
+  "prior_recovery_review": 6587728211,
+  "prior_recovery_run": 53275816379,
+  "prior_recovery_request": 8303306578,
+  "prior_recovery_artifact": {
+    "id": 18456991040,
+    "sha256": "e26e69e90d40a58ad91f2fbf81db3bc308ed3b8f81683575e562021b0836703a",
+    "tar": "f8a0928165542e4d760ed72eb290179d494abc8b2addbf481181d45c09330b26",
+    "expires": "2027-01-03T09:03:37Z",
+    "size": 481418
+  },
+  "second_deployment": 9021151338,
+  "second_statuses": [
+    [
+      26411841618,
+      "failure"
+    ],
+    [
+      26411834966,
+      "in_progress"
+    ],
+    [
+      26411833597,
+      "queued"
+    ],
+    [
+      26411833049,
+      "waiting"
+    ]
+  ],
+  "index_sha256": "e8e66e2c0dea35f773ecb4b4b372d935adef2252cfb7c59ca46f72d47f65a748",
+  "index_size": 1263
 }

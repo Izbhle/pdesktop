@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import io, tarfile, tempfile, unittest
 from pathlib import Path
-from test_store_recovery import unpack_pages
+from test_store_recovery import unpack_pages, verify_official_tar, P
 from test_store_gate import Denied
 class RecoveryTests(unittest.TestCase):
     def test_strict_pages_tar(self):
@@ -30,6 +30,32 @@ class RecoveryTests(unittest.TestCase):
             with patch.dict(os.environ,env,clear=True),patch.object(test_store_absence,"fetch",return_value=json.dumps(prior).encode()) as call:
                 test_store_absence.main()
                 call.assert_called_once_with(test_store_absence.API+"/pulls/23","synthetic-read-only")
+    def test_official_packager_exact_directory_and_entry_inventory(self):
+        import hashlib
+        for extra in (None,"extra","empty-dir","missing-root","wrong-entry"):
+            with tempfile.TemporaryDirectory() as tmp:
+                root=Path(tmp); archive=root/"official.tar"
+                with tarfile.open(archive,"w") as tar:
+                    if extra!="missing-root":
+                        d=tarfile.TarInfo(".");d.type=tarfile.DIRTYPE;tar.addfile(d)
+                    d=tarfile.TarInfo("./repo");d.type=tarfile.DIRTYPE;tar.addfile(d)
+                    for name,data in (("./repo/file",b"data"),("./index.html",b"wrong" if extra=="wrong-entry" else b"entry")):
+                        item=tarfile.TarInfo(name);item.size=len(data);tar.addfile(item,io.BytesIO(data))
+                    if extra=="extra":
+                        item=tarfile.TarInfo("./extra");item.size=1;tar.addfile(item,io.BytesIO(b"x"))
+                    if extra=="empty-dir":
+                        item=tarfile.TarInfo("./extra");item.type=tarfile.DIRTYPE;tar.addfile(item)
+                expected={"repo/file":{"size":4,"sha256":hashlib.sha256(b"data").hexdigest()},"index.html":{"size":5,"sha256":hashlib.sha256(b"entry").hexdigest()}}
+                if extra is None: verify_official_tar(archive,root/"out",expected)
+                else:
+                    with self.assertRaises(Denied): verify_official_tar(archive,root/"out",expected)
+    def test_wrapper_is_separate_and_exact(self):
+        import hashlib
+        data=Path("release/first-store-index.html").read_bytes()
+        self.assertEqual(len(data),P["index_size"])
+        self.assertEqual(hashlib.sha256(data).hexdigest(),P["index_sha256"])
+        self.assertNotIn(b"<script",data.lower())
+        self.assertNotIn(b"https://",data)
     def test_control_workflow_is_deployment_only(self):
         w=Path(".github/workflows/test-store-recovery.yml").read_text()
         for bad in ("pull_request_target","workflow_dispatch:","push:","pull_request:","secrets.","contents: write","pdesktop-test-signing","build-sign","flatpak-builder"):
@@ -39,4 +65,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(w.count("id-token: write"),1)
         self.assertIn("needs: [verify, revalidate]",w)
         self.assertIn("name: github-pages",w)
+        self.assertIn("actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf",w)
+        self.assertIn("include-hidden-files: true",w)
+        self.assertNotIn("compression-level: 0",w)
 if __name__=="__main__": unittest.main()
