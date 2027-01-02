@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "enabled": false,
-  "control_pr": null,
-  "control_issue_id": null,
+  "enabled": true,
+  "control_pr": 24,
+  "control_issue_id": 7441086781,
   "source": "43ad6489f9dea1af8dcd4235114b0223cde2dfc4",
   "tag": "v0.1.1",
   "tag_object": "e960c479c9ec7f96fb1c1c695015622aabfe18e9",

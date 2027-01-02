@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: PDesktop test-store deployment recovery
+run-name: PDesktop test deployment recovery ${{ github.event.comment.id }}
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+concurrency:
+  group: ${{ github.event.issue.id == 7441086781 && github.event.issue.number == 24 && github.event.comment.user.id == 5260595 && startsWith(github.event.comment.body, 'PDesktop test deployment recovery request v1') && 'pdesktop-test-store-release' || format('pdesktop-recovery-other-{0}', github.run_id) }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: ${{ github.event.action == 'created' && github.event.repository.id == 1520474093 && github.event.issue.number == 24 && github.event.issue.id == 7441086781 && github.event.issue.pull_request != null && github.event.issue.state == 'closed' && github.event.comment.user.id == 5260595 && github.event.sender.id == 5260595 && github.event.comment.author_association == 'OWNER' && github.event.comment.created_at == github.event.comment.updated_at && github.ref == 'refs/heads/main' && github.run_attempt == 1 && startsWith(github.event.comment.body, 'PDesktop test deployment recovery request v1') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      deployments: read
+    outputs:
+      tar_digest: ${{ steps.verify.outputs.tar_digest }}
+      receipt_digest: ${{ steps.verify.outputs.receipt_digest }}
+      signature_digest: ${{ steps.verify.outputs.signature_digest }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_COMMENT_ID: ${{ github.event.comment.id }}
+          RECOVERY_MODE: verify
+        run: python3 release/test_store_recovery.py
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  revalidate:
+    needs: verify
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_COMMENT_ID: ${{ github.event.comment.id }}
+          RECOVERY_MODE: revalidate
+          CURRENT_ARTIFACT_ID: ${{ needs.verify.outputs.artifact_id }}
+          CURRENT_ARTIFACT_DIGEST: ${{ needs.verify.outputs.artifact_digest }}
+        run: python3 release/test_store_recovery.py
+  deploy:
+    needs: [verify, revalidate]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+  live:
+    needs: [verify, deploy]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - env:
+          EXPECTED_SOURCE: 43ad6489f9dea1af8dcd4235114b0223cde2dfc4
+          EXPECTED_RECEIPT_DIGEST: ${{ needs.verify.outputs.receipt_digest }}
+          EXPECTED_SIGNATURE_DIGEST: ${{ needs.verify.outputs.signature_digest }}
+        run: python3 release/test_store_live.py
