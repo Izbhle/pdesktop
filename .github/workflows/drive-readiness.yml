@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Drive companion readiness
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  installed-synthetic:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install disposable runner test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder dbus-x11 kio6 kde-cli-tools libkf6kio-dev qt6-base-dev cmake g++ gnome-keyring xdg-desktop-portal xdg-desktop-portal-gtk unzip
+          dpkg-query -W flatpak flatpak-builder kio6 libkf6kio-dev qt6-base-dev gnome-keyring xdg-desktop-portal
+      - name: Installed synthetic companion readiness
+        run: dbus-run-session -- bash companion/drive/run.sh
