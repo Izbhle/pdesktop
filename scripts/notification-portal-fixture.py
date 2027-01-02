@@ -60,9 +60,11 @@ class Portal(dbus.service.Object):
         wire_icon=payload.get("icon")
         icon_valid=(isinstance(wire_icon,dbus.Struct) and len(wire_icon)==2 and str(wire_icon[0])=="themed" and isinstance(wire_icon[1],dbus.Array) and list(wire_icon[1])==[icon])
         if icon_valid:
+            # GThemedIcon exposes its original supplied names separately
+            # from native lookup names, which include a symbolic fallback.
             serialized=GLib.Variant('(sv)',('themed',GLib.Variant('as',[icon])))
             native_icon=Gio.Icon.deserialize(serialized)
-            icon_valid=isinstance(native_icon,Gio.ThemedIcon) and list(native_icon.get_names())==[icon]
+            icon_valid=(isinstance(native_icon,Gio.ThemedIcon) and list(native_icon.get_property("names"))==[icon] and list(native_icon.get_names()) in ([icon],[icon,icon+"-symbolic"]))
         valid=(service is not None and
                re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",str(ident)) and
                set(payload)=={"title","body","icon","default-action","buttons"} and
@@ -72,7 +74,10 @@ class Portal(dbus.service.Object):
                str(ident) not in [i for i,_ in self.history])
         if not valid:
             self.invalid=True
-            print("Fixture portal rejected unexpected payload (content omitted).",flush=True)
+            print("Fixture portal rejected unexpected payload (content omitted):",
+                  "icon-struct",isinstance(wire_icon,dbus.Struct),"icon-shape",icon_valid,
+                  "keys-exact",set(payload)=={"title","body","icon","default-action","buttons"},
+                  "service-known",service is not None,"buttons-shape",len(buttons)==1,flush=True)
             raise dbus.exceptions.DBusException("Unexpected notification payload")
         if self.deny_next:
             self.deny_next=False
