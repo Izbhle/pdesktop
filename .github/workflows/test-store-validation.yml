@@ -20,6 +20,7 @@ jobs:
         run: |
           for f in release/test-store-*.sh; do bash -n "$f"; done
           python3 -m unittest discover -s release -p 'test_gate.py' -v
+          python3 -m unittest discover -s release -p 'test_recovery.py' -v
   verify-initial-absence:
     if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 23 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093 && github.event.pull_request.base.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04

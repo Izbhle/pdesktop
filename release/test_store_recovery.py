@@ -43,11 +43,11 @@ def prior_state(exclude=None):
         need(str(a["id"])==ident and a["workflow_run"]["id"]==P["publication_run"] and a["workflow_run"]["head_sha"]==P["source"] and a["name"]==pin["name"] and a["digest"]=="sha256:"+pin["sha256"] and a["expires_at"]==pin["expires"] and not a["expired"] and time(a["expires_at"])>dt.datetime.now(dt.timezone.utc),"artifact identity/expiry mismatch")
     print("Exact prior accepted run, one failed environment deployment, three unexpired artifacts and eight HTTPS404 verified.")
     return admitted
-def download(ident,root,expected_name):
+def download(ident,root,expected_name,pin=None):
     # The artifact REST endpoint returns a short-lived signed HTTPS redirect.
     # Do not forward the GitHub token to that host; verify full ZIP SHA-256
     # before opening, rather than accepting a download action digest warning.
-    pin=P["artifacts"][str(ident)]
+    pin=pin or P["artifacts"][str(ident)]
     req=urllib.request.Request(API+f"/actions/artifacts/{ident}/zip",headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"User-Agent":"PDesktop-recovery","Accept":"application/vnd.github+json"})
     try:
         opener.open(req,timeout=30)
@@ -57,8 +57,8 @@ def download(ident,root,expected_name):
         url=e.headers["Location"]
     need(url.startswith("https://"),"insecure artifact redirect")
     z=root/(str(ident)+".zip")
-    with urllib.request.urlopen(url,timeout=60) as response,z.open("xb") as out:
-        need(response.geturl().startswith("https://"),"insecure artifact response")
+    with opener.open(url,timeout=60) as response,z.open("xb") as out:
+        need(response.status==200 and response.geturl().startswith("https://"),"insecure artifact response")
         data=response.read(MAX_BYTES+1)
         need(len(data)<=MAX_BYTES,"artifact exceeds bound")
         out.write(data)
@@ -120,8 +120,9 @@ def control_request():
     sha=get("/branches/main")["commit"]["sha"]
     need(sha==os.environ.get("GITHUB_SHA")==os.environ.get("GITHUB_WORKFLOW_SHA") and os.environ.get("GITHUB_WORKFLOW_REF")=="Izbhle/pdesktop/.github/workflows/test-store-recovery.yml@refs/heads/main","wrong current control")
     ident=int(os.environ["REQUEST_COMMENT_ID"]); run_id=int(os.environ["GITHUB_RUN_ID"])
+    need(positive(ident) and positive(run_id),"invalid recovery request/run ID")
     c=get(f"/issues/comments/{ident}"); issue=get("/issues/24")
-    need(issue["id"]==P["control_issue_id"] and issue["number"]==24 and issue["state"]=="closed" and actor(T,issue["user"]) and issue["pull_request"]["merged_at"] and c["id"]==ident and c["issue_url"]==issue["url"] and actor(T,c["user"]) and c["author_association"]=="OWNER" and c["created_at"]==c["updated_at"],"wrong recovery comment")
+    need(issue["id"]==P["control_issue_id"] and issue["number"]==24 and issue["state"]=="closed" and actor(T,issue["user"]) and issue["pull_request"]["merged_at"] and c["id"]==ident and c["issue_url"]==issue["url"] and actor(T,c["user"]) and c["author_association"]=="OWNER" and c["created_at"]==c["updated_at"] and issue["url"]==API+"/issues/24" and issue["pull_request"]["url"]==API+"/pulls/24" and time(issue["pull_request"]["merged_at"])<=time(c["created_at"]),"wrong recovery comment")
     event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     need(event["action"]=="created" and actor(T,event["sender"]) and event["issue"]["id"]==P["control_issue_id"] and event["repository"]["id"]==1520474093 and all(event["comment"][k]==c[k] for k in ("id","body","issue_url","created_at","updated_at")),"event/server mismatch")
     pattern=r"PDesktop test deployment recovery request v1\nControl: ("+SHA+r")\nHead: ("+SHA+r")\nReview: ("+NUM+r")\nOrdinary: ("+NUM+r")\nSecurity: ("+NUM+r")\nSigned-proof: ("+NUM+r")\nRelease-validation: ("+NUM+r")\nPR-Ordinary: ("+NUM+r")\nPR-Security: ("+NUM+r")\nPR-Signed-proof: ("+NUM+r")\nPR-Release-validation: ("+NUM+r")\nTag: v0\.1\.1\nSource: "+P["source"]+r"\nTag-object: "+P["tag_object"]+r"\nPublication-run: 53227803096\nPublication-request: 8295465583\nFailed-deployment: 9015524792\nPages-artifact: 18436497790\nSigned-artifact: 18435589435\nAdmission-artifact: 18435743887"
@@ -136,10 +137,12 @@ def control_request():
     need([p["sha"] for p in get("/git/commits/"+sha)["parents"]]==[P["source"],values[1]],"wrong recovery parent")
     for key,head in (("validation",sha),("pr_validation",values[1])):
         jobs=get(f"/actions/runs/{evidence[key]}/jobs?per_page=100")
-        need(any(j["name"]=="verify-deployment-recovery" and j["head_sha"]==head and j["run_attempt"]==1 and j["status"]=="completed" and j["conclusion"]=="success" for j in jobs["jobs"]),"actual artifact-validation job missing")
+        need(jobs["total_count"]<=100,"unbounded validation job inventory")
+        for name in ("validate-source","verify-deployment-recovery"):
+            need(len([j for j in jobs["jobs"] if j["name"]==name and j["head_sha"]==head and j["run_id"]==evidence[key] and j["run_attempt"]==1 and j["status"]=="completed" and j["conclusion"]=="success"])==1,"actual validation job missing")
     current=get(f"/actions/runs/{run_id}")
     title=f"PDesktop test deployment recovery {ident}"
-    need(current["display_title"]==title and current["head_sha"]==sha and current["run_attempt"]==1 and current["event"]=="issue_comment" and current["actor"]["id"]==5260595,"wrong recovery run")
+    need(current["display_title"]==title and current["head_sha"]==sha and current["run_attempt"]==1 and current["event"]=="issue_comment" and current["actor"]["id"]==5260595 and current["path"]==".github/workflows/test-store-recovery.yml" and current["head_branch"]=="main" and current["repository"]["id"]==1520474093 and current["head_repository"]["id"]==1520474093 and current["status"]=="in_progress" and time(c["created_at"])<=time(current["created_at"]),"wrong recovery run")
     seen=False
     for page in range(1,11):
         history=get(f"/actions/workflows/test-store-recovery.yml/runs?event=issue_comment&per_page=100&page={page}")
@@ -172,6 +175,12 @@ def main():
     if mode=="revalidate":
         a=get("/actions/artifacts/"+os.environ["CURRENT_ARTIFACT_ID"])
         need(a["name"]=="github-pages" and a["workflow_run"]["id"]==int(os.environ["GITHUB_RUN_ID"]) and a["digest"]=="sha256:"+os.environ["CURRENT_ARTIFACT_DIGEST"] and not a["expired"],"current Pages artifact differs")
+        inventory_response=get(f"/actions/runs/{os.environ['GITHUB_RUN_ID']}/artifacts?per_page=100")
+        need(inventory_response["total_count"]<=100 and len([x for x in inventory_response["artifacts"] if x["name"]=="github-pages"])==1,"ambiguous current Pages artifact")
+        with tempfile.TemporaryDirectory() as tmp:
+            tar=download(a["id"],Path(tmp),"artifact.tar",{"sha256":os.environ["CURRENT_ARTIFACT_DIGEST"]})
+            need(digest(tar)==os.environ["CURRENT_TAR_DIGEST"],"current Pages inner TAR differs")
+        print("Current Pages artifact ID/ZIP/inner TAR revalidated:",a["id"],a["digest"],os.environ["CURRENT_TAR_DIGEST"])
         return
     with tempfile.TemporaryDirectory() as tmp:
         result=verify_artifacts(Path(tmp),admitted)
