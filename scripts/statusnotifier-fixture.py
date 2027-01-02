@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Disposable StatusNotifier watcher/host for local, no-network CI only."""
 import dbus
+import hashlib
 import dbus.service
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
@@ -22,6 +23,9 @@ class Watcher(dbus.service.Object):
         self.removed = False
         self.last_count = 0
         self.inspect_pending = False
+        self.icon_hashes = {}
+        self.mail_base = None
+        self.mail_mark = False
         self.acquire()
         bus.add_signal_receiver(self.owner_changed, signal_name="NameOwnerChanged",
                                 dbus_interface="org.freedesktop.DBus")
@@ -79,6 +83,10 @@ class Watcher(dbus.service.Object):
         return len(self.items) == 2 and tuple(sorted(self.items)) in self.verified
 
     @dbus.service.method(IFACE, in_signature="", out_signature="b")
+    def FixtureMailMark(self):
+        return self.mail_mark
+
+    @dbus.service.method(IFACE, in_signature="", out_signature="b")
     def FixtureCycle(self):
         if self.cycled or len(self.items) != 2 or not self.verified:
             return False
@@ -125,7 +133,7 @@ class Watcher(dbus.service.Object):
                 finish()
                 return
             if index == len(generation):
-                if labels == {"PDesktop Mail", "PDesktop Calendar"}:
+                if labels == {"PDesktop Mail", "PDesktop Calendar"} and len(set(self.icon_hashes.values()))==2:
                     if generation not in self.verified:
                         self.verified.add(generation)
                         print("Fixture host verified two distinct registered tray items and four service actions each.", flush=True)
@@ -159,7 +167,19 @@ class Watcher(dbus.service.Object):
                         inspect_item(index + 1)
                     menu.GetLayout(0, -1, ["label"], timeout=1,
                                    reply_handler=got_layout, error_handler=error)
-                props.Get(ITEM, "Menu", timeout=1, reply_handler=got_menu, error_handler=error)
+                def got_icon(images):
+                    if not images or any(int(w)<=0 or int(h)<=0 or len(raw)!=int(w)*int(h)*4 for w,h,raw in images):
+                        finish();return
+                    digest=hashlib.sha256(b"".join(bytes(raw) for w,h,raw in images)).hexdigest()
+                    self.icon_hashes[label]=digest
+                    if label=="PDesktop Mail":
+                        if "new notification" in str(tooltip[2]):
+                            self.mail_mark=self.mail_base is not None and digest!=self.mail_base
+                        else:
+                            self.mail_base=digest
+                            self.mail_mark=False
+                    props.Get(ITEM, "Menu", timeout=1, reply_handler=got_menu, error_handler=error)
+                props.Get(ITEM,"IconPixmap",timeout=1,reply_handler=got_icon,error_handler=error)
             props.Get(ITEM, "ToolTip", timeout=1, reply_handler=got_tooltip, error_handler=error)
         inspect_item(0)
         return True

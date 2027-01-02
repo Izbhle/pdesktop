@@ -7,7 +7,7 @@ import dbus.lowlevel
 import os
 import re
 from dbus.mainloop.glib import DBusGMainLoop
-from gi.repository import GLib
+from gi.repository import GLib, Gio
 
 DBusGMainLoop(set_as_default=True)
 bus=dbus.SessionBus()
@@ -27,6 +27,9 @@ class Portal(dbus.service.Object):
         self.removed=[]
         self.fail_next=False
         self.failed=0
+        self.deny_next=False
+        self.denied=0
+        self.tested=0
         self.invalid=False
         self.lumo_baseline=None
         self.calls=0
@@ -40,14 +43,30 @@ class Portal(dbus.service.Object):
     @dbus.service.method(IFACE,in_signature="sa{sv}",out_signature="")
     def AddNotification(self,ident,payload):
         self.calls+=1
+        if str(payload.get("title",""))=="PDesktop notification test":
+            icon=payload.get("icon")
+            valid=(set(payload)=={"title","body","icon"} and str(payload.get("body"))=="Desktop notification test; no account data." and isinstance(icon,dbus.Struct) and len(icon)==2 and str(icon[0])=="themed" and list(icon[1])==["io.github.izbhle.pdesktop.Dev.calendar"])
+            if not valid:
+                self.invalid=True
+                raise dbus.exceptions.DBusException("Unexpected test payload")
+            self.tested+=1
+            self.active[str(ident)]="Test"
+            print("Fixture accepted explicit local desktop test with no account data.",flush=True)
+            return
         service={"PDesktop Mail":"Mail","PDesktop Calendar":"Calendar"}.get(str(payload.get("title","")))
         expected_body="New mail notification" if service=="Mail" else "Calendar notification"
         icon=f"io.github.izbhle.pdesktop.Dev.{str(service).lower()}"
         buttons=payload.get("buttons",[])
+        wire_icon=payload.get("icon")
+        icon_valid=(isinstance(wire_icon,dbus.Struct) and len(wire_icon)==2 and str(wire_icon[0])=="themed" and isinstance(wire_icon[1],dbus.Array) and list(wire_icon[1])==[icon])
+        if icon_valid:
+            serialized=GLib.Variant('(sv)',('themed',GLib.Variant('as',[icon])))
+            native_icon=Gio.Icon.deserialize(serialized)
+            icon_valid=isinstance(native_icon,Gio.ThemedIcon) and list(native_icon.get_names())==[icon]
         valid=(service is not None and
                re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",str(ident)) and
                set(payload)=={"title","body","icon","default-action","buttons"} and
-               str(payload.get("body"))==expected_body and str(payload.get("icon"))==icon and
+               str(payload.get("body"))==expected_body and icon_valid and
                str(payload.get("default-action"))=="open" and len(buttons)==1 and
                dict(buttons[0])=={"label":"Dismiss","action":"dismiss"} and
                str(ident) not in [i for i,_ in self.history])
@@ -55,6 +74,10 @@ class Portal(dbus.service.Object):
             self.invalid=True
             print("Fixture portal rejected unexpected payload (content omitted).",flush=True)
             raise dbus.exceptions.DBusException("Unexpected notification payload")
+        if self.deny_next:
+            self.deny_next=False
+            self.denied+=1
+            raise dbus.exceptions.DBusException('Showing notifications is not allowed',name='org.freedesktop.portal.Error.NotAllowed')
         if self.fail_next:
             self.fail_next=False
             self.failed+=1
@@ -116,6 +139,19 @@ class Portal(dbus.service.Object):
         result=self.lumo_baseline is not None and self.calls==self.lumo_baseline and not self.active and not self.invalid
         if result: print("Fixture portal verified no Lumo AddNotification or RemoveNotification calls.",flush=True)
         return result
+
+    @dbus.service.method(IFACE,in_signature="",out_signature="b")
+    def FixtureTestObserved(self):
+        return self.tested==1 and not self.invalid
+
+    @dbus.service.method(IFACE,in_signature="",out_signature="b")
+    def FixtureDenyNext(self):
+        self.deny_next=True
+        return True
+
+    @dbus.service.method(IFACE,in_signature="",out_signature="b")
+    def FixtureDenialObserved(self):
+        return self.denied==1 and not self.invalid
 
     @dbus.service.method(IFACE,in_signature="",out_signature="b")
     def FixtureFailureObserved(self):

@@ -10,7 +10,11 @@ add_library(navigation STATIC src/navigation.cpp src/navigation.h)
 target_link_libraries(navigation PUBLIC Qt6::Core)
 target_include_directories(navigation PUBLIC src)
 qt_add_executable(pdesktop src/main.cpp src/tray.cpp src/tray.h src/activation.cpp src/activation.h src/notifications.cpp src/notifications.h)
-qt_add_resources(pdesktop "lumo_window_icon" PREFIX "/" FILES assets/io.github.izbhle.pdesktop.Dev.lumo.svg)
+qt_add_resources(pdesktop "service_icons" PREFIX "/" FILES
+  assets/io.github.izbhle.pdesktop.Dev.svg
+  assets/io.github.izbhle.pdesktop.Dev.mail.svg
+  assets/io.github.izbhle.pdesktop.Dev.calendar.svg
+  assets/io.github.izbhle.pdesktop.Dev.lumo.svg)
 target_link_libraries(pdesktop PRIVATE navigation Qt6::Widgets Qt6::WebEngineWidgets Qt6::DBus Qt6::Network)
 install(TARGETS pdesktop RUNTIME DESTINATION bin)
 install(FILES packaging/io.github.izbhle.pdesktop.Dev.desktop DESTINATION share/applications)

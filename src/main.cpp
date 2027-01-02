@@ -3,6 +3,10 @@
 #include "activation.h"
 #include "tray.h"
 #include "notifications.h"
+#include "icons.h"
+#include <QSettings>
+#include <QPixmap>
+#include <QImage>
 #include <QDBusInterface>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -49,7 +53,7 @@ namespace {
 using pdesktop::Service;
 using pdesktop::Route;
 const QUrl fixtureUrl = pdesktop::home(Service::Mail, true);
-enum class Mode { Normal, FixtureWrite, FixtureRead, FixtureIsolated, FixtureRouter, FixtureTray, FixtureNoTray, FixtureActivate, FixtureNotifications, FixtureLumo, FixtureLumoActivate, MailSmoke, CalendarSmoke, LumoSmoke };
+enum class Mode { Normal, FixtureWrite, FixtureRead, FixtureIsolated, FixtureRouter, FixtureTray, FixtureNoTray, FixtureActivate, FixtureNotifications, FixtureNotificationConsent, FixtureLumo, FixtureLumoActivate, MailSmoke, CalendarSmoke, LumoSmoke };
 
 class FixtureHandler final : public QWebEngineUrlSchemeHandler {
 public:
@@ -193,7 +197,7 @@ private:
 class ServiceManager final : public QObject {
 public:
     ServiceManager(QWebEngineProfile &profile, bool fixture, bool smoke, bool singleSmoke, bool trayEnabled, bool notificationEnabled, QApplication &app)
-        : profile_(profile), fixture_(fixture), smoke_(smoke), singleSmoke_(singleSmoke), app_(app)
+        : profile_(profile), fixture_(fixture), smoke_(smoke), singleSmoke_(singleSmoke), app_(app), consentSettings_(profile.persistentStoragePath()+QStringLiteral("/../notification-consent.ini"),QSettings::IniFormat)
     {
         if(trayEnabled) tray_=std::make_unique<TrayController>(
             [this](Service service,TrayController::Action action) {
@@ -241,6 +245,7 @@ public:
             && pdesktop::supportedOrigin(p->url(),fixture_)==service;
     }
     bool mailDot() const { return tray_&&tray_->mailDot(); }
+    bool invokeDesktopTest(Service service){if(!fixture_||!window(service))return false;for(auto *m:window(service)->menuBar()->actions())if(m->menu())for(auto *a:m->menu()->actions())if(a->text()==QStringLiteral("Test desktop notification")){a->trigger();return true;}return false;}
     size_t noticeCount(Service service) const { return presenter_?presenter_->count(service):0; }
     bool invokeConsent(Service service,bool enabled) {
         auto *action=consentActions_[index(service)].data();
@@ -248,22 +253,44 @@ public:
         if(action->isChecked()!=enabled)action->trigger();
         return action->isChecked()==enabled;
     }
-    void consent(Service service,bool enabled) {
+    QString consentKey(Service service) const {
+        return QStringLiteral("notification/%1").arg(QString::fromLatin1(pdesktop::definition(service).label));
+    }
+    bool savedConsent(Service service) const {
+        return pdesktop::allowsNotifications(service)
+            && consentSettings_.value(consentKey(service)).toString()==pdesktop::home(service,fixture_).toString();
+    }
+    void applyConsent(Service service,bool enabled) {
         if(!pdesktop::allowsNotifications(service))return;
-        auto *w=window(service);
-        if(enabled && (!presenter_||!w||!w->isVisible()||!page(service)
-            || page(service)->renderProcessPid()<=0 || pdesktop::supportedOrigin(page(service)->url(),fixture_)!=service)) enabled=false;
+        auto permission=profile_.queryPermission(pdesktop::home(service,fixture_),QWebEnginePermission::PermissionType::Notifications);
+        enabled=enabled&&presenter_&&permission.isValid();
+        if(enabled) permission.grant(); else permission.deny();
         consent_[index(service)]=enabled;
         if(auto *action=consentActions_[index(service)].data()) {
             const QSignalBlocker blocker(action);action->setChecked(enabled);
         }
-        auto permission=profile_.queryPermission(pdesktop::home(service,fixture_),QWebEnginePermission::PermissionType::Notifications);
-        if(enabled) permission.reset();
-        else {
-            permission.deny();
+        if(!enabled) {
             if(presenter_)presenter_->clear(service);
             if(service==Service::Mail&&tray_)tray_->setMailDot(false);
         }
+    }
+    void consent(Service service,bool enabled) {
+        if(!pdesktop::allowsNotifications(service))return;
+        auto *w=window(service);
+        if(enabled && (!presenter_||!w||!w->isVisible()||!page(service)
+            || page(service)->renderProcessPid()<=0 || pdesktop::supportedOrigin(page(service)->url(),fixture_)!=service)) {
+            applyConsent(service,false);
+            return;
+        }
+        if(enabled) consentSettings_.setValue(consentKey(service),pdesktop::home(service,fixture_).toString());
+        else consentSettings_.remove(consentKey(service));
+        consentSettings_.sync();
+        if(consentSettings_.status()!=QSettings::NoError) {
+            std::fputs("Could not save notification preference; permission not enabled.\n",stderr);
+            applyConsent(service,false);
+            return;
+        }
+        applyConsent(service,enabled);
     }
     void expectFixtureRendererLoss(Service service) {if(fixture_&&presenter_)expectedLoss_[index(service)]=true;}
     bool observedFixtureRendererLoss(Service service) const{return observedLoss_[index(service)];}
@@ -326,7 +353,7 @@ public:
                 hide(service);
                 return false;
             }
-            if(presenter_&&pdesktop::allowsNotifications(service))consent(service,false);
+            if(presenter_&&pdesktop::allowsNotifications(service))applyConsent(service,false);
             consentActions_[index(service)].clear();
             if(tray_) tray_->stop(service);
             auto &current = windows_[index(service)];
@@ -346,7 +373,7 @@ public:
         window->setAttribute(Qt::WA_DeleteOnClose);
         const auto label = QString::fromLatin1(pdesktop::definition(service).label);
         window->setWindowTitle(QStringLiteral("PDesktop %1 (development)").arg(label));
-        if(service==Service::Lumo)window->setWindowIcon(QIcon(QStringLiteral(":/assets/io.github.izbhle.pdesktop.Dev.lumo.svg")));
+        window->setWindowIcon(pdesktop::serviceIcon(service));
         auto *v = new QWebEngineView(window);
         auto *p = new RestrictedPage(&profile_, service, fixture_,fixture_&&presenter_,
             [this, service](Service target, const QUrl &destination) {
@@ -371,6 +398,14 @@ public:
                 action->setCheckable(true);action->setChecked(false);
                 consentActions_[index(service)]=action;
                 connect(action,&QAction::toggled,this,[this,service](bool enabled){consent(service,enabled);});
+                auto *testAction=menu->addAction(QStringLiteral("Test desktop notification"));
+                connect(testAction,&QAction::triggered,this,[this,service]{
+                    const auto result=presenter_->testDesktop(service);
+                    if(result!=NotificationPresenter::Delivery::Accepted)
+                        QMessageBox::information(window(service),QStringLiteral("Desktop notifications"),result==NotificationPresenter::Delivery::Denied
+                            ?QStringLiteral("The desktop has denied notifications for PDesktop. Desktop permission and website permission are separate. PDesktop cannot change desktop permission.")
+                            :QStringLiteral("The desktop notification portal is unavailable. No native notification was accepted."));
+                });
             }
             if(tray_) {
                 menu->addSeparator();
@@ -402,13 +437,14 @@ public:
             if(exact) permission.grant(); else permission.deny();
         });
         connect(p,&QWebEnginePage::urlChanged,p,[this,service,p](const QUrl &url){
-            if(presenter_ && page(service)==p && consent_[index(service)]
-                && pdesktop::supportedOrigin(url,fixture_)!=service) consent(service,false);
+            if(!presenter_||page(service)!=p||!pdesktop::allowsNotifications(service))return;
+            if(pdesktop::supportedOrigin(url,fixture_)!=service) applyConsent(service,false);
+            else if(savedConsent(service)) applyConsent(service,true);
         });
         connect(p, &QWebEnginePage::renderProcessTerminated, this,
                 [this,service,p](QWebEnginePage::RenderProcessTerminationStatus, int) {
             if(page(service)!=p)return;
-            if(presenter_&&pdesktop::allowsNotifications(service))consent(service,false);
+            if(presenter_&&pdesktop::allowsNotifications(service))applyConsent(service,false);
             if(service==Service::Lumo){lumoClosePending_=false;lumoQuitAfter_=false;p->clearCloseRequest();}
             if(fixture_&&presenter_&&expectedLoss_[index(service)]) {
                 expectedLoss_[index(service)]=false;
@@ -422,6 +458,7 @@ public:
         window->resize(1050, 750);
         window->show();
         if(tray_&&pdesktop::hasTray(service)) tray_->start(service);
+        if(presenter_&&pdesktop::allowsNotifications(service)) applyConsent(service,savedConsent(service));
         schedule(service,p,url.isEmpty() ? pdesktop::home(service, fixture_) : url);
         return p;
     }
@@ -452,6 +489,7 @@ private:
     bool smoke_;
     bool singleSmoke_;
     QApplication &app_;
+    QSettings consentSettings_;
     std::array<QPointer<QMainWindow>,pdesktop::services.size()> windows_{};
     std::array<unsigned long long,pdesktop::services.size()> epochs_{};
     QList<QPointer<QMainWindow>> closing_;
@@ -939,15 +977,17 @@ private:
         switch(stage_){
         case 0:
             if(!manager_.trayReady(mail)||!manager_.trayReady(calendar))return;
+            if(app_.windowIcon().pixmap(48,48).isNull()||manager_.window(mail)->windowIcon().pixmap(48,48).isNull()||manager_.window(calendar)->windowIcon().pixmap(48,48).isNull()||manager_.window(mail)->windowIcon().pixmap(48,48).toImage()==manager_.window(calendar)->windowIcon().pixmap(48,48).toImage()){fail();return;}
+            std::puts("Actual suite and distinct Mail/Calendar window icons rendered.");
             execute(mail,request);break;
         case 1:
             probe(mail,denied,[this,mail]{
                 if(manager_.mailDot()||manager_.noticeCount(mail)!=0||!consent(mail,true))return;
                 advance();
             });break;
-        case 2:execute(mail,request);break;
+        case 2:execute(mail,QStringLiteral("Notification.permission===\'granted\'"));break;
         case 3:
-            probe(mail,granted,[this,mail,calendar]{
+            probe(mail,QStringLiteral("Notification.permission===\'granted\'"),[this,mail,calendar]{
                 if(!consent(calendar,true))return;
                 mailPage_=manager_.page(mail);mailPid_=mailPage_->renderProcessPid();
                 mailHistory_=mailPage_->history()->count();
@@ -1024,8 +1064,23 @@ private:
         case 23:
             if(!control(QStringLiteral("FixtureFailureObserved")))return;
             if(manager_.noticeCount(calendar)!=0){fail();return;}
-            execute(mail,send(QStringLiteral("stopNotice"),QStringLiteral("stop-tag")));break;
+            manager_.open(mail);
+            if(!control(QStringLiteral("FixtureDenyNext")))return;
+            execute(mail,send(QStringLiteral("deniedNotice"),QStringLiteral("denied-tag")));break;
         case 24:
+            if(!control(QStringLiteral("FixtureDenialObserved")))return;
+            if(manager_.noticeCount(mail)!=0||!manager_.mailDot()){fail();return;}
+            {
+                QDBusInterface watcher(QStringLiteral("org.kde.StatusNotifierWatcher"),QStringLiteral("/StatusNotifierWatcher"),QStringLiteral("org.kde.StatusNotifierWatcher"));
+                watcher.setTimeout(500);QDBusReply<bool> marker=watcher.call(QStringLiteral("FixtureMailMark"));
+                if(!marker.isValid()||!marker.value())return;
+            }
+            std::puts("Authorized Mail web event retained independent tray dot despite desktop portal NotAllowed; real StatusNotifier pixmap changed.");
+            manager_.open(mail);advance();break;
+        case 25:
+            if(manager_.mailDot()){fail();return;}
+            execute(mail,send(QStringLiteral("stopNotice"),QStringLiteral("stop-tag")));break;
+        case 26:
             if(manager_.noticeCount(mail)!=1)return;
             {
                 auto *p=manager_.page(mail),*other=manager_.page(calendar);
@@ -1036,7 +1091,7 @@ private:
                 if(::kill(static_cast<pid_t>(pid),SIGKILL)!=0){fail();return;}
                 advance();
             }break;
-        case 25:
+        case 27:
             if(!manager_.observedFixtureRendererLoss(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
             if(!control(QStringLiteral("FixtureAction"),{QStringLiteral("Mail"),QStringLiteral("open"),true}))return;
             busy_=true;QTimer::singleShot(400,this,[this,mail]{
@@ -1045,22 +1100,22 @@ private:
                 manager_.stop(mail);
                 advance();
             });break;
-        case 26:
+        case 28:
             if(manager_.window(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
             manager_.open(mail);advance();break;
-        case 27:
-            probe(mail,QStringLiteral("document.querySelector('#fixture')!==null"),[this,mail]{
-                if(!consent(mail,true))return;
+        case 29:
+            probe(mail,QStringLiteral("document.querySelector('#fixture')!==null && Notification.permission==='granted'"),[this]{
+                std::puts("Saved explicit notification consent restored on fresh service page.");
                 advance();
             });break;
-        case 28:execute(mail,request);break;
-        case 29:
-            probe(mail,granted,[this]{advance();});break;
-        case 30:execute(mail,send(QStringLiteral("independentStop"),QStringLiteral("independent-stop-tag")));break;
+        case 30:execute(mail,request);break;
         case 31:
+            probe(mail,granted,[this]{advance();});break;
+        case 32:execute(mail,send(QStringLiteral("independentStop"),QStringLiteral("independent-stop-tag")));break;
+        case 33:
             if(manager_.noticeCount(mail)!=1||!manager_.mailDot())return;
             manager_.stop(mail);advance();break;
-        case 32:
+        case 34:
             if(manager_.window(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
             if(!control(QStringLiteral("FixtureAction"),{QStringLiteral("Mail"),QStringLiteral("open"),true}))return;
             busy_=true;QTimer::singleShot(400,this,[this,mail]{
@@ -1068,15 +1123,18 @@ private:
                 std::puts("Stop with outstanding notice withdrew it; stale action did not reopen service.");
                 advance();
             });break;
-        case 33:
+        case 35:
             if(manager_.window(mail)||manager_.noticeCount(mail)!=0||manager_.mailDot())return;
             execute(calendar,QStringLiteral("document.body.dataset.geo='pending';navigator.geolocation.getCurrentPosition(()=>document.body.dataset.geo='unexpected',()=>document.body.dataset.geo='denied');true"));break;
-        case 34:
-            probe(calendar,QStringLiteral("document.body.dataset.geo==='denied'"),[this]{advance();});break;
-        case 35:
-            execute(calendar,send(QStringLiteral("quitNotice"),QStringLiteral("quit-tag")));break;
         case 36:
+            probe(calendar,QStringLiteral("document.body.dataset.geo==='denied'"),[this]{advance();});break;
+        case 37:
+            execute(calendar,send(QStringLiteral("quitNotice"),QStringLiteral("quit-tag")));break;
+        case 38:
             if(manager_.noticeCount(calendar)!=1||manager_.mailDot())return;
+            if(!manager_.invokeDesktopTest(calendar)){fail();return;}advance();break;
+        case 39:
+            if(!control(QStringLiteral("FixtureTestObserved"))||manager_.mailDot())return;
             std::puts("Notification fixture passed: actual secure web permission/request/notification, generic portal presentation, replacement, independent notices, untrusted/stale action block, restoration/indicator, dismissal, web close, revoke, denied wrong origin/other type, presenter failure, renderer-loss invalidation, stop and quit cleanup.");
             manager_.quit();break;
         }
@@ -1084,6 +1142,41 @@ private:
     ServiceManager &manager_;QApplication &app_;QTimer timer_;
     bool busy_=false;int stage_=0;
     QPointer<RestrictedPage> mailPage_;qint64 mailPid_=0;int mailHistory_=0;
+};
+
+class NotificationConsentFixture final : public QObject {
+public:
+    NotificationConsentFixture(ServiceManager &manager,QApplication &app):manager_(manager),app_(app){
+        manager_.open(Service::Calendar);
+        timer_.setInterval(200);connect(&timer_,&QTimer::timeout,this,[this]{tick();});timer_.start();
+        QTimer::singleShot(30000,this,[this]{app_.exit(16);});
+    }
+private:
+    void tick(){
+        if(busy_)return;
+        const auto service=stage_==1?Service::Calendar:Service::Mail;
+        auto *page=manager_.page(service);
+        if(!page||page->isLoading()||page->url()!=pdesktop::home(service,true))return;
+        if(!rendererSandboxed(page)){app_.exit(16);return;}
+        const auto expected=stage_<2?QStringLiteral("granted"):QStringLiteral("denied");
+        busy_=true;
+        QPointer<NotificationConsentFixture> self(this);QPointer<RestrictedPage> guard(page);
+        page->runJavaScript(QStringLiteral("Notification.permission==='%1'").arg(expected),[self,guard](const QVariant &ok){
+            if(!self||!guard)return;
+            if(!ok.toBool()){self->busy_=false;return;}
+            if(self->stage_==1){
+                if(!self->manager_.invokeConsent(Service::Mail,false)){self->app_.exit(16);return;}
+                self->manager_.stop(Service::Mail);self->manager_.open(Service::Mail);
+            }
+            if(self->stage_==2){
+                if(!self->manager_.invokeConsent(Service::Calendar,false)){self->app_.exit(16);return;}
+                std::puts("Notification consent persisted across process restart; explicit revoke survived fresh service reopen.");
+                self->manager_.quit();return;
+            }
+            ++self->stage_;self->busy_=false;
+        });
+    }
+    ServiceManager &manager_;QApplication &app_;QTimer timer_;int stage_=0;bool busy_=false;
 };
 
 class LumoFixture final : public QObject {
@@ -1287,18 +1380,18 @@ private:
 int run(QApplication &app, Mode mode, const QString &nonce)
 {
     const bool fixture = mode == Mode::FixtureWrite || mode == Mode::FixtureRead
-        || mode == Mode::FixtureIsolated || mode == Mode::FixtureRouter || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray || mode == Mode::FixtureActivate || mode == Mode::FixtureNotifications || mode == Mode::FixtureLumo || mode==Mode::FixtureLumoActivate;
+        || mode == Mode::FixtureIsolated || mode == Mode::FixtureRouter || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray || mode == Mode::FixtureActivate || mode == Mode::FixtureNotifications || mode == Mode::FixtureNotificationConsent || mode == Mode::FixtureLumo || mode==Mode::FixtureLumoActivate;
     const bool smoke = mode != Mode::Normal;
     const QString profileName = mode==Mode::LumoSmoke ? QStringLiteral("lumo-smoke")
         : ((mode==Mode::FixtureLumo || mode==Mode::FixtureLumoActivate) ? QStringLiteral("lumo-fixture")
-        : (mode==Mode::FixtureNotifications ? QStringLiteral("notification-fixture")
+        : ((mode==Mode::FixtureNotifications || mode==Mode::FixtureNotificationConsent) ? QStringLiteral("notification-fixture")
         : (mode == Mode::FixtureTray || mode == Mode::FixtureActivate) ? QStringLiteral("tray-fixture")
         : (mode == Mode::FixtureNoTray ? QStringLiteral("no-tray-fixture")
         : (mode == Mode::FixtureIsolated ? QStringLiteral("fixture-isolated")
         : (fixture ? QStringLiteral("fixture")
                    : (mode == Mode::CalendarSmoke ? QStringLiteral("calendar-smoke")
                        : (smoke ? QStringLiteral("mail-smoke") : QStringLiteral("mail"))))))));
-    const bool trayEnabled = mode == Mode::Normal || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray || mode == Mode::FixtureNotifications || mode==Mode::FixtureLumo;
+    const bool trayEnabled = mode == Mode::Normal || mode == Mode::FixtureTray || mode == Mode::FixtureNoTray || mode == Mode::FixtureNotifications || mode==Mode::FixtureNotificationConsent || mode==Mode::FixtureLumo;
     app.setQuitOnLastWindowClosed(!smoke && !trayEnabled);
     const QString appData = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     const QString root = appData + QStringLiteral("/profiles/") + profileName;
@@ -1345,7 +1438,7 @@ int run(QApplication &app, Mode mode, const QString &nonce)
                      &profile, [](QWebEngineDownloadRequest *request) { request->cancel(); });
     bool acceptingCallbacks = true;
     int generation = 0;
-    ServiceManager manager(profile, fixture, smoke, smoke && mode != Mode::FixtureRouter && !trayEnabled, trayEnabled, mode==Mode::Normal || mode==Mode::FixtureNotifications || mode==Mode::FixtureLumo, app);
+    ServiceManager manager(profile, fixture, smoke, smoke && mode != Mode::FixtureRouter && !trayEnabled, trayEnabled, mode==Mode::Normal || mode==Mode::FixtureNotifications || mode==Mode::FixtureNotificationConsent || mode==Mode::FixtureLumo, app);
     if(activation) activation->onRestore([&manager]{manager.restore();});
     const auto service = mode==Mode::LumoSmoke?Service::Lumo:(mode == Mode::CalendarSmoke ? Service::Calendar : Service::Mail);
     auto *page = manager.open(service);
@@ -1354,6 +1447,10 @@ int run(QApplication &app, Mode mode, const QString &nonce)
         const int result=app.exec();
         if(activation)activation->onRestore({});
         return result;
+    }
+    if(mode==Mode::FixtureNotificationConsent) {
+        NotificationConsentFixture consentFixture(manager,app);
+        return app.exec();
     }
     if(mode==Mode::FixtureNotifications) {
         NotificationFixture notifications(manager,app);
@@ -1513,13 +1610,14 @@ int main(int argc, char **argv)
     else if (argc == 2 && QByteArray(argv[1]) == "--fixture-no-tray") mode = Mode::FixtureNoTray;
     else if (argc == 2 && QByteArray(argv[1]) == "--fixture-activate") mode = Mode::FixtureActivate;
     else if (argc == 2 && QByteArray(argv[1]) == "--fixture-notifications") mode = Mode::FixtureNotifications;
+    else if (argc == 2 && QByteArray(argv[1]) == "--fixture-notification-consent") mode = Mode::FixtureNotificationConsent;
     else if (argc == 2 && QByteArray(argv[1]) == "--fixture-lumo") mode = Mode::FixtureLumo;
     else if (argc == 2 && QByteArray(argv[1]) == "--fixture-lumo-activate") mode = Mode::FixtureLumoActivate;
     else if (argc == 2 && QByteArray(argv[1]) == "--smoke-lumo") mode = Mode::LumoSmoke;
     else if (argc == 2 && QByteArray(argv[1]) == "--smoke-mail") mode = Mode::MailSmoke;
     else if (argc == 2 && QByteArray(argv[1]) == "--smoke-calendar") mode = Mode::CalendarSmoke;
     else if (argc != 1) {
-        std::fputs("Usage: pdesktop [--fixture-write NONCE | --fixture-read NONCE | --fixture-isolated NONCE | --fixture-router NONCE | --fixture-tray | --fixture-no-tray | --fixture-activate | --fixture-notifications | --fixture-lumo | --fixture-lumo-activate | --smoke-mail | --smoke-calendar | --smoke-lumo]\n", stderr);
+        std::fputs("Usage: pdesktop [--fixture-write NONCE | --fixture-read NONCE | --fixture-isolated NONCE | --fixture-router NONCE | --fixture-tray | --fixture-no-tray | --fixture-activate | --fixture-notifications | --fixture-notification-consent | --fixture-lumo | --fixture-lumo-activate | --smoke-mail | --smoke-calendar | --smoke-lumo]\n", stderr);
         return 2;
     }
     if (argc == 3) {
@@ -1549,5 +1647,6 @@ int main(int argc, char **argv)
     app.setOrganizationName(QStringLiteral("PDesktopDevelopment"));
     app.setApplicationName(QStringLiteral("PDesktopDev"));
     app.setDesktopFileName(QStringLiteral("io.github.izbhle.pdesktop.Dev"));
+    app.setWindowIcon(pdesktop::suiteIcon());
     return run(app, mode, nonce);
 }
