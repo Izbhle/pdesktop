@@ -29,3 +29,7 @@ Synthetic storage probe uses the exact Bun.secrets API documented by upstream, u
 The loopback-only gateway reproduces #10 for synthetic data with fixed file limits, serial request processing, ephemeral independent authentication via stdin, no request logging/query/userinfo/output credentials, stopped endpoint revocation. Local HTTP synthetic success is not a production security proof: real data requires separate trusted local authentication/transport threat assessment, no LAN binding, explicit owner opt-in, no global plaintext erasure promise (KIOFuse and host viewers can cache opened data). No POSIX mount or actual Dolphin GUI/physical Plasma claim.
 
 Run the fixture only on a disposable GitHub runner using the independent readiness workflow. No release, signing, public artifact or store publication.
+
+Headless portal follow-up: private Weston Wayland display is activated before the GNOME portal frontend, with explicit desktop-specific Secret backend selection. Interface availability and actual Bun secret operation results are distinct; a frontend/backend or API failure remains a blocker, not credential readiness. Physical KDE/KWallet and real CLI login remain unverified.
+
+Independent libsecret public API control uses a distinct synthetic service/name, exact installed Flatpak and equivalent stdin/deny/isolation/delete checks. If this succeeds but Bun is blocked, the result narrows the issue to Bun's call path rather than demonstrating a general portal failure. No credential migration or custom credential-store workaround is implemented.

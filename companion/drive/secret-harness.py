@@ -5,9 +5,12 @@ APP="io.github.izbhle.pdesktop.DriveReadiness"
 OTHER=APP+".Other"
 token=secrets.token_urlsafe(48)
 def operation(app,op,provided=False,denied=False):
-    args=["flatpak","run","--user","--unshare=network","--command=bun"]
+    cmd="bun" if backend=="bun" else "libsecret-probe"
+    args=["flatpak","run","--user","--unshare=network","--command="+cmd]
     if denied:args.append("--no-talk-name=org.freedesktop.portal.Desktop")
-    args.extend([app,"/app/share/drive-readiness/secret-probe.ts",op])
+    args.append(app)
+    if backend=="bun": args.append("/app/share/drive-readiness/secret-probe.ts")
+    args.append(op)
     try:
         p=subprocess.run(args,input=((token+"\n").encode() if provided else b""),capture_output=True,timeout=20)
     except subprocess.TimeoutExpired as e:
@@ -16,7 +19,7 @@ def operation(app,op,provided=False,denied=False):
     if token.encode() in p.stdout+p.stderr: raise RuntimeError("secret output leakage")
     if p.returncode==0 and p.stdout.strip()==b"SECRET_OK": return "ok"
     if p.returncode==3 and p.stdout.strip()==b"SECRET_BLOCKED":return "api-blocked"
-    raise RuntimeError("unexpected Flatpak/Bun probe failure (not credential evidence)")
+    raise RuntimeError("unexpected Flatpak/secret probe failure (not credential evidence)")
 def plaintext():
     count=0; needle=token.encode()
     for app in (APP,OTHER):
@@ -32,24 +35,26 @@ def plaintext():
                         if needle in buf:raise RuntimeError("synthetic secret plaintext leakage")
                         tail=buf[-len(needle)+1:]
     return count
-try:
-    first=operation(APP,"set",True)
-    if first!="ok":
-        count=plaintext()
-        print("BLOCKED actual installed Bun keychain storage: "+first+"; real login disabled; no fallback")
-        print("Fixture files scanned for literal token: "+str(count))
-    else:
-        if operation(APP,"equal",True)!="ok":raise RuntimeError("secret restart did not verify")
-        print("PASS synthetic Bun secret survives process restart")
-        if operation(OTHER,"absent")!="ok":raise RuntimeError("other app isolation unverified")
-        print("PASS different app ID cannot access synthetic secret")
-        if operation(APP,"equal",True,denied=True)!="api-blocked":raise RuntimeError("portal denial did not produce exact API failure")
-        print("PASS denied portal access fails closed")
-        count=plaintext()
-        if count==0:raise RuntimeError("fixture data scan vacuous")
-        print("PASS no literal token in "+str(count)+" scanned regular fixture app files")
-        if operation(APP,"delete")!="ok" or operation(APP,"absent")!="ok":raise RuntimeError("secret deletion unverified")
-        print("PASS deletion verified in fresh process")
-        print("RESULT synthetic installed Bun keychain path verified; real CLI auth and physical KDE storage not verified")
-finally:
-    operation(APP,"delete");operation(OTHER,"delete")
+for backend in ("libsecret","bun"):
+    token=secrets.token_urlsafe(48)
+    try:
+        first=operation(APP,"set",True)
+        if first!="ok":
+            count=plaintext()
+            print("BLOCKED actual installed "+backend+" keychain storage: "+first+"; real login disabled; no fallback")
+            print("Fixture files scanned for literal token: "+str(count))
+        else:
+            if operation(APP,"equal",True)!="ok":raise RuntimeError("secret restart did not verify")
+            print("PASS synthetic "+backend+" secret survives process restart")
+            if operation(OTHER,"absent")!="ok":raise RuntimeError("other app isolation unverified")
+            print("PASS different app ID cannot access synthetic "+backend+" secret")
+            if operation(APP,"equal",True,denied=True)!="api-blocked":raise RuntimeError("portal denial did not produce exact API failure")
+            print("PASS denied portal access fails closed for "+backend)
+            count=plaintext()
+            if count==0:raise RuntimeError("fixture data scan vacuous")
+            print("PASS no literal token in "+str(count)+" scanned regular fixture app files for "+backend)
+            if operation(APP,"delete")!="ok" or operation(APP,"absent")!="ok":raise RuntimeError("secret deletion unverified")
+            print("PASS deletion verified in fresh process for "+backend)
+            print("RESULT synthetic installed "+backend+" keychain path verified; real CLI auth and physical KDE storage not verified")
+    finally:
+        operation(APP,"delete");operation(OTHER,"delete")
