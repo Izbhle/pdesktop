@@ -7,12 +7,25 @@
   "branch": "main",
   "expected_test_url": "https://izbhle.github.io/pdesktop/",
   "app_ref": "app/io.github.izbhle.pdesktop.Dev/x86_64/test",
-  "release_issue_number": 22,
-  "release_issue_id": 7438044251,
+  "release_issue_number": 23,
+  "release_issue_id": 7439711408,
   "public_certificate": "release/pdesktop-test-public.asc",
   "primary_fingerprint": "61F60A6E95915ED10A9650EF2B2125B4B8495028",
   "signing_subkey_fingerprint": "F0E8E343C278D1BD69DED7A8B18A082D09238292",
   "initial_pages_absence_verified": true,
   "public_certificate_sha256": "b63670fa33773399f412c4cf67ba959e8db268528d4757a36b43844cf8d6e5bf",
-  "activation_route": "pr-conversation"
+  "activation_route": "pr-conversation",
+  "first_store_version": "v0.1.1",
+  "failed_first_store": {
+    "tag": "v0.1.0",
+    "tag_object": "4e8e91a940cbbc25587dd29b7bcffbffc56e9b3d",
+    "source": "5df0834bac870ef570606a736d91e1e41d0f346d",
+    "pr": 22,
+    "issue_id": 7438044251,
+    "tag_request": 8293810384,
+    "tag_run": 53217819132,
+    "publication_request": 8294220300,
+    "publication_run": 53220260383,
+    "build_job": 164809023344
+  }
 }

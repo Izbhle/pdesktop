@@ -21,12 +21,15 @@ jobs:
           for f in release/test-store-*.sh; do bash -n "$f"; done
           python3 -m unittest discover -s release -p 'test_gate.py' -v
   verify-initial-absence:
-    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 22 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093 && github.event.pull_request.base.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 23 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093 && github.event.pull_request.base.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       deployments: read
+      actions: read
+      issues: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

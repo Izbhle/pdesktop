@@ -10,7 +10,7 @@ from test_store_artifact import inventory,archive,extract,validate_shape,normali
 
 ROOT=Path(__file__).resolve().parents[1]
 TRUST=json.loads((ROOT/"release/test-store-trust.json").read_text())
-BODY="\n".join(("PDesktop test tag request v1","Tag: v0.1.0","Source: "+"a"*40,"PR: 99","Review: 123","Head: "+"b"*40,"Ordinary: 31","Security: 32","Signed-proof: 33","Release-validation: 34","PR-Ordinary: 41","PR-Security: 42","PR-Signed-proof: 43","PR-Release-validation: 44","Prior-receipt: none"))
+BODY="\n".join(("PDesktop test tag request v1","Tag: v0.1.1","Source: "+"a"*40,"PR: 99","Review: 123","Head: "+"b"*40,"Ordinary: 31","Security: 32","Signed-proof: 33","Release-validation: 34","PR-Ordinary: 41","PR-Security: 42","PR-Signed-proof: 43","PR-Release-validation: 44","Prior-receipt: none"))
 AT="2027-01-01T22:00:00Z"
 EARLIER="2027-01-01T21:00:00Z"
 
@@ -29,22 +29,22 @@ class GateTests(unittest.TestCase):
         self.runs={key:{"id":self.admitted[key],"name":name,"path":WORKFLOW_PATHS[key],"run_attempt":1,"head_sha":"a"*40,"head_branch":"main","event":"push","status":"completed","conclusion":"success","repository":{"id":1520474093},"head_repository":{"id":1520474093},"updated_at":EARLIER} for key,name in WORKFLOWS.items()}
         self.runs.update({name:{**self.runs[key],"id":self.admitted[name],"head_sha":"b"*40,"head_branch":"feature/synthetic","event":"pull_request","pull_requests":[{"number":99}]} for name,key in PR_WORKFLOWS.items()})
     def assert_source(self):
-        source(self.admitted,"a"*40,self.pr,self.review,"identical",self.runs,"0.1.0","c"*40,"c"*40)
+        source(self.admitted,"a"*40,self.pr,self.review,"identical",self.runs,"0.1.1","c"*40,"c"*40)
     def test_inert_exact_default(self):
         with self.assertRaisesRegex(Denied,"disabled"): require_enabled({**TRUST,"enabled":False})
         if TRUST["enabled"]:
             require_enabled(TRUST)
         else:
             with self.assertRaises(Denied): require_enabled(TRUST)
-        self.assertEqual(TRUST["release_issue_number"],22)
-        self.assertEqual(TRUST["release_issue_id"],7438044251)
+        self.assertEqual(TRUST["release_issue_number"],23)
+        self.assertEqual(TRUST["release_issue_id"],7439711408)
         self.assertEqual(TRUST["initial_pages_absence_verified"],TRUST["enabled"])
         self.assertEqual(TRUST["expected_test_url"],"https://izbhle.github.io/pdesktop/")
     def test_valid_synthetic_request_and_source(self):
         self.assert_source()
         prior(self.admitted,{"state":"absent"})
     def test_bad_grammar(self):
-        for body in (BODY+"\n",BODY+"\nrun now",BODY.replace("v0.1.0","v0.1.0-rc.1"),BODY.replace("v0.1.0","v00.1.0"),BODY.replace("PR: 99","PR: -19"),BODY.replace("Source: "+"a"*40,"Source: $(echo bad)")):
+        for body in (BODY.replace("v0.1.1","v0.1.0"),BODY.replace("v0.1.1","v0.1.2"),BODY+"\n",BODY+"\nrun now",BODY.replace("v0.1.1","v0.1.1-rc.1"),BODY.replace("v0.1.1","v00.1.1"),BODY.replace("PR: 99","PR: -19"),BODY.replace("Source: "+"a"*40,"Source: $(echo bad)")):
             with self.subTest(body=body),self.assertRaises(Denied): parse(body)
     def test_wrong_owner_and_edited_comment(self):
         for patch in ({"user":{"id":999,"type":"User"}},{"user":{"id":5260595,"type":"Bot"}},{"updated_at":"2027-01-01T22:00:01Z"},{"issue_url":"https://api.github.com/repos/Izbhle/pdesktop/issues/98"},{"id":1001}):
@@ -54,21 +54,21 @@ class GateTests(unittest.TestCase):
             with self.assertRaises(Denied): request(self.trust,repo,issue,self.comment,1000)
     def test_tag_and_tree(self):
         for tag,tree,relation in (("d"*40,"c"*40,"identical"),("a"*40,"d"*40,"identical"),("a"*40,"c"*40,"diverged"),("a"*40,"c"*40,"ahead")):
-            with self.assertRaises(Denied): source(self.admitted,tag,self.pr,self.review,relation,self.runs,"0.1.0","c"*40,tree)
+            with self.assertRaises(Denied): source(self.admitted,tag,self.pr,self.review,relation,self.runs,"0.1.1","c"*40,tree)
     def test_review_and_ci(self):
         for rev in ({**self.review,"body":"REQUEST CHANGES"},{**self.review,"body":"I cannot APPROVE"},{**self.review,"body":"PDesktop independent verdict: APPROVE\nHead: "+"a"*40},{"id":123,"commit_id":"e"*40,"state":"APPROVED","user":self.actor,"body":"APPROVE"}):
-            with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,rev,"identical",self.runs,"0.1.0","c"*40,"c"*40)
+            with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,rev,"identical",self.runs,"0.1.1","c"*40,"c"*40)
         for key in (*WORKFLOWS,*PR_WORKFLOWS):
             for patch in ({"conclusion":"failure"},{"run_attempt":2},{"path":"wrong.yml"},{"head_sha":"e"*40},{"event":"wrong_event"},{"updated_at":"2027-01-02T00:00:00Z"}):
                 runs=copy.deepcopy(self.runs);runs[key].update(patch)
-                with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,self.review,"identical",runs,"0.1.0","c"*40,"c"*40)
+                with self.assertRaises(Denied): source(self.admitted,"a"*40,self.pr,self.review,"identical",runs,"0.1.1","c"*40,"c"*40)
     def test_stale_replay_and_prior(self):
         receipt={"tag":"v0.0.9","environment":"test","repository_id":1520474093,"request_id":999,"requested_at":EARLIER}
         live={"state":"verified","sha256":"d"*64,"receipt":receipt}
         with self.assertRaises(Denied): prior(self.admitted,live)
         admitted={**self.admitted,"prior":"d"*64}
         prior(admitted,live)
-        for patch in ({"tag":"v0.1.0"},{"request_id":1000},{"requested_at":AT},{"environment":"production"}):
+        for patch in ({"tag":"v0.1.1"},{"request_id":1000},{"requested_at":AT},{"environment":"production"}):
             with self.assertRaises(Denied): prior(admitted,{**live,"receipt":{**receipt,**patch}})
         with self.assertRaises(Denied): prior(self.admitted,{"state":"unknown"})
         with self.assertRaises(Denied): prior(admitted,{"state":"absent"})
@@ -82,7 +82,7 @@ class GateTests(unittest.TestCase):
             self.assertEqual([name for name,_ in jobs],expected)
             if TRUST["enabled"]:
                 gate=jobs[0][1]
-                for required in ("github.event.action == 'created'","github.event.repository.id == 1520474093","github.event.issue.number == 22","github.event.issue.id == 7438044251","github.event.issue.pull_request != null","github.event.issue.state == 'closed'","github.event.comment.user.id == 5260595","github.event.sender.id == 5260595","github.event.comment.author_association == 'OWNER'","github.event.comment.created_at == github.event.comment.updated_at","github.ref == 'refs/heads/main'","github.run_attempt == 1"):
+                for required in ("github.event.action == 'created'","github.event.repository.id == 1520474093","github.event.issue.number == 23","github.event.issue.id == 7439711408","github.event.issue.pull_request != null","github.event.issue.state == 'closed'","github.event.comment.user.id == 5260595","github.event.sender.id == 5260595","github.event.comment.author_association == 'OWNER'","github.event.comment.created_at == github.event.comment.updated_at","github.ref == 'refs/heads/main'","github.run_attempt == 1"):
                     self.assertIn(required,gate)
                 self.assertEqual(gate+" && 'pdesktop-test-store-release' || format('pdesktop-nonrelease-{0}', github.run_id)",re.search(r"^  group: \$\{\{ (.*?) \}\}$",text,re.M).group(1))
                 self.assertTrue(all(expr=="success()" for _,expr in jobs[1:]))
@@ -90,8 +90,8 @@ class GateTests(unittest.TestCase):
                 self.assertTrue(all(expr=="false" for _,expr in jobs))
             self.assertIn("cancel-in-progress: false",text)
             self.assertIn("&& 'pdesktop-test-store-release' || format('pdesktop-nonrelease-{0}', github.run_id)",text)
-            self.assertIn("github.event.issue.id == 7438044251",text)
-            self.assertIn("github.event.issue.number == 22",text)
+            self.assertIn("github.event.issue.id == 7439711408",text)
+            self.assertIn("github.event.issue.number == 23",text)
             self.assertIn("github.event.sender.id == 5260595",text)
             self.assertIn("startsWith(github.event.comment.body, 'PDesktop test "+("tag" if filename=="test-store-tag.yml" else "publication")+" request v1')",text)
             for line in text.splitlines():
@@ -121,7 +121,7 @@ class GateTests(unittest.TestCase):
         publication={**parse(BODY.replace("test tag request","test publication request")+"\nTag-request: 1000\nTag-run: 4000"),"request_id":1001,"requested_at":"2027-01-01T22:10:00Z"}
         run={"id":4000,"path":".github/workflows/test-store-tag.yml","event":"issue_comment","head_sha":"a"*40,"head_branch":"main","run_attempt":1,"status":"completed","conclusion":"success","actor":{"id":5260595},"repository":{"id":1520474093},"head_repository":{"id":1520474093},"display_title":"PDesktop test tag request 1000","updated_at":"2027-01-01T22:02:00Z"}
         jobs=[{"name":"create-tag","conclusion":"success","status":"completed","run_id":4000,"head_sha":"a"*40,"run_attempt":1}]
-        annotation={"tag":"v0.1.0","object":{"type":"commit","sha":"a"*40},"message":tag_annotation(self.admitted,4000),"tagger":{"date":"2027-01-01T22:01:00Z"}}
+        annotation={"tag":"v0.1.1","object":{"type":"commit","sha":"a"*40},"message":tag_annotation(self.admitted,4000),"tagger":{"date":"2027-01-01T22:01:00Z"}}
         tag_history(publication,self.admitted,run,jobs,annotation)
         for patch in ({"request_id":1000},{"source":"e"*40},{"tag_run":4001},{"tag_request":999}):
             with self.assertRaises(Denied): tag_history({**publication,**patch},self.admitted,run,jobs,annotation)
@@ -130,7 +130,7 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(Denied): tag_history(publication,self.admitted,run,jobs,{**annotation,"message":"arbitrary"})
     def test_tag_only_mutation_positive_and_races(self):
         from test_store_tag import create_immutable_tag
-        sha="a"*40; annotation="c"*40; tag="v0.1.0"; message="synthetic"
+        sha="a"*40; annotation="c"*40; tag="v0.1.1"; message="synthetic"
         def simulate(mode):
             writes=[]; reads=0; absences=0
             def get(path):
@@ -211,6 +211,55 @@ class GateTests(unittest.TestCase):
             (root/"unexpected.txt").unlink()
             config.write_text("[core]\nrepo_version=1\nmode=archive-z2\n[remote \"unknown\"]\nurl=https://example.invalid\n")
             with self.assertRaises(Denied): validate_shape(root,"transfer")
+    def test_failed_first_store_history_is_exact_and_pre_signing(self):
+        old=FAILED_FIRST
+        historical={**self.issue,"id":old["issue_id"],"number":old["pr"],"url":"https://api.github.com/repos/Izbhle/pdesktop/issues/22","pull_request":{"url":"https://api.github.com/repos/Izbhle/pdesktop/pulls/22","merged_at":EARLIER}}
+        body=BODY.replace("Tag: v0.1.1","Tag: v0.1.0").replace("Source: "+"a"*40,"Source: "+old["source"]).replace("PR: 99","PR: 22")
+        tag_comment={**self.comment,"id":old["tag_request"],"issue_url":historical["url"],"body":body}
+        pub_body=body.replace("test tag request","test publication request")+f"\nTag-request: {old['tag_request']}\nTag-run: {old['tag_run']}"
+        pub_comment={**tag_comment,"id":old["publication_request"],"body":pub_body,"created_at":"2027-01-01T22:10:00Z","updated_at":"2027-01-01T22:10:00Z"}
+        run={"id":old["tag_run"],"path":".github/workflows/test-store-tag.yml","event":"issue_comment","head_sha":old["source"],"head_branch":"main","run_attempt":1,"status":"completed","conclusion":"success","actor":self.actor,"repository":{"id":1520474093},"head_repository":{"id":1520474093},"display_title":f"PDesktop test tag request {old['tag_request']}","updated_at":"2027-01-01T22:02:00Z"}
+        common={"status":"completed","head_sha":old["source"],"run_attempt":1}
+        tag_job={**common,"name":"create-tag","conclusion":"success","run_id":old["tag_run"]}
+        tag_admitted=request({**TRUST,"release_issue_id":old["issue_id"],"release_issue_number":old["pr"]},self.repo,historical,tag_comment,old["tag_request"],old["tag"])
+        pub_run={**run,"id":old["publication_run"],"path":".github/workflows/test-store-release.yml","conclusion":"failure","display_title":f"PDesktop test publication request {old['publication_request']}","updated_at":"2027-01-01T22:20:00Z"}
+        jobs=[{**common,"id":old["build_job"] if name=="build" else 101+i,"name":name,"conclusion":conclusion,"run_id":old["publication_run"]} for i,(name,conclusion) in enumerate((("admit","success"),("build","failure"),("sign","skipped"),("test","skipped"),("revalidate","skipped"),("deploy","skipped"),("live","skipped")))]
+        paths={
+            "/issues/22":historical,
+            f"/issues/comments/{old['tag_request']}":tag_comment,
+            f"/issues/comments/{old['publication_request']}":pub_comment,
+            "/pulls/22":{**self.pr,"number":22,"merge_commit_sha":old["source"]},
+            "/releases?per_page=1":[],
+            "/git/ref/tags/v0.1.0":{"ref":"refs/tags/v0.1.0","object":{"type":"tag","sha":old["tag_object"]}},
+            f"/git/tags/{old['tag_object']}":{"tag":"v0.1.0","object":{"type":"commit","sha":old["source"]},"message":tag_annotation(tag_admitted,old["tag_run"]),"tagger":{"date":"2027-01-01T22:01:00Z"}},
+            f"/actions/runs/{old['tag_run']}":run,
+            f"/actions/runs/{old['tag_run']}/jobs?per_page=100":{"total_count":1,"jobs":[tag_job]},
+            f"/actions/runs/{old['publication_run']}":pub_run,
+            f"/actions/runs/{old['publication_run']}/jobs?per_page=100":{"total_count":7,"jobs":jobs},
+        }
+        self.assertEqual(recovery_history(TRUST,self.repo,paths.__getitem__),pub_run["updated_at"])
+        for path,patch in (("/git/ref/tags/v0.1.0",{"object":{"type":"tag","sha":"e"*40}}),(f"/actions/runs/{old['publication_run']}",{"conclusion":"success"}),(f"/actions/runs/{old['publication_run']}",{"run_attempt":2}),(f"/issues/comments/{old['publication_request']}",{"updated_at":"2027-01-01T22:11:00Z"}),(f"/actions/runs/{old['publication_run']}/jobs?per_page=100",{"jobs":[{**j,"conclusion":"success"} if j["name"]=="sign" else j for j in jobs]})):
+            with self.assertRaises(Denied):
+                recovery_history(TRUST,self.repo,{**paths,path:{**paths[path],**patch}}.__getitem__)
+    def test_conflicting_publication_inventory(self):
+        run={"id":123,"actor":self.actor,"status":"in_progress","event":"issue_comment","display_title":"PDesktop test publication request 456"}
+        comment={**self.comment,"issue_url":"https://api.github.com/repos/Izbhle/pdesktop/issues/23","body":"PDesktop test publication request v1"}
+        def simulate(r,c):
+            return lambda path: {"total_count":1,"workflow_runs":[r]} if path.startswith("/actions/") else c
+        with self.assertRaises(Denied): no_conflicting_publication(TRUST,simulate(run,comment))
+        no_conflicting_publication(TRUST,simulate(run,comment),123)
+        no_conflicting_publication(TRUST,simulate({**run,"status":"completed"},comment))
+        no_conflicting_publication(TRUST,simulate(run,{**comment,"body":"PDesktop test tag request v1"}))
+        no_conflicting_publication(TRUST,simulate(run,{**comment,"issue_url":"https://api.github.com/repos/Izbhle/pdesktop/issues/21"}))
+    def test_shared_actual_build_path(self):
+        for workflow in ("test-store-release.yml","signed-local.yml"):
+            self.assertIn("bash scripts/install-test-store-build-tools.sh",(ROOT/".github/workflows"/workflow).read_text())
+        self.assertIn("elfutils",(ROOT/"scripts/install-test-store-build-tools.sh").read_text())
+        for path in ("release/test-store-build.sh","scripts/verify-signed-local.sh"):
+            self.assertIn("bash release/test-store-build-payload.sh",(ROOT/path).read_text())
+        proof=(ROOT/"scripts/verify-signed-local.sh").read_text()
+        self.assertIn("Actual publisher unsigned commit signed without modification",proof)
+        self.assertNotIn("flatpak-builder --user",proof)
     def test_release_helper_import_keeps_checkout_clean(self):
         import subprocess,os,shutil
         for path in ("test-store-build.sh","test-store-sign.sh","test-store-test.sh"):
@@ -222,7 +271,7 @@ class GateTests(unittest.TestCase):
             self.assertEqual([p.name for p in Path(tmp).iterdir()],["test_store_gate.py"])
     def test_no_privileged_pr_context(self):
         import subprocess,os
-        env={**os.environ,"GITHUB_EVENT_NAME":"pull_request","GITHUB_REF":"refs/pull/22/merge","GITHUB_ACTOR_ID":"5260595","GITHUB_RUN_ATTEMPT":"1","GITHUB_ACTIONS":"true"}
+        env={**os.environ,"GITHUB_EVENT_NAME":"pull_request","GITHUB_REF":"refs/pull/23/merge","GITHUB_ACTOR_ID":"5260595","GITHUB_RUN_ATTEMPT":"1","GITHUB_ACTIONS":"true"}
         for path in ("test_store_admit.py","test_store_tag.py"):
             p=subprocess.run(["python3",str(ROOT/"release"/path)],cwd=ROOT,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
             self.assertNotEqual(p.returncode,0)

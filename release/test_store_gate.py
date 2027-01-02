@@ -27,6 +27,15 @@ GRAMMAR = re.compile(
     rf"PR-Signed-proof: (?P<pr_signed>{NUM})\nPR-Release-validation: (?P<pr_validation>{NUM})\n"
     rf"Prior-receipt: (?P<prior>none|{DIGEST})(?:\nTag-request: (?P<tag_request>{NUM})\nTag-run: (?P<tag_run>{NUM}))?"
 )
+FIRST_TAG="v0.1.1"
+FAILED_FIRST={
+    "tag":"v0.1.0","tag_object":"4e8e91a940cbbc25587dd29b7bcffbffc56e9b3d",
+    "source":"5df0834bac870ef570606a736d91e1e41d0f346d",
+    "pr":22,"issue_id":7438044251,
+    "tag_request":8293810384,"tag_run":53217819132,
+    "publication_request":8294220300,"publication_run":53220260383,
+    "build_job":164809023344,
+}
 WORKFLOWS = {
     "ordinary": "Verify development baseline",
     "security": "Security",
@@ -38,7 +47,7 @@ WORKFLOW_PATHS={"ordinary":".github/workflows/verify.yml", "security":".github/w
 def positive(value):
     return type(value) is int and 0 < value <= 9007199254740991
 
-def parse(body):
+def parse(body, expected_tag=FIRST_TAG):
     need(type(body) is str, "request body invalid")
     match = GRAMMAR.fullmatch(body)
     need(match, "request grammar rejected")
@@ -49,7 +58,7 @@ def parse(body):
         need(positive(result[key]), "request ID invalid")
     if result["kind"]=="tag":
         del result["tag_request"],result["tag_run"]
-    need(result["tag"]=="v0.1.0" and result["prior"]=="none","only initial v0.1.0 test store")
+    need(expected_tag in (FIRST_TAG,FAILED_FIRST["tag"]) and result["tag"]==expected_tag and result["prior"]=="none","only assessed first-store version")
     return result
 
 def version(tag):
@@ -77,6 +86,7 @@ def require_enabled(trust):
     need(trust.get("initial_pages_absence_verified") is True,"initial Pages absence not assessed")
     need(trust.get("activation_route")=="pr-conversation","wrong activation route")
     need(positive(trust.get("release_issue_number")) and positive(trust.get("release_issue_id")), "release issue not activated")
+    need(trust.get("first_store_version")==FIRST_TAG and trust.get("failed_first_store")==FAILED_FIRST,"unassessed first-store recovery pins")
     for key in ("primary_fingerprint","signing_subkey_fingerprint"):
         need(type(trust.get(key)) is str and re.fullmatch(r"[A-F0-9]{40}", trust[key]), "untrusted certificate pin")
     need(trust["primary_fingerprint"] != trust["signing_subkey_fingerprint"], "separate signing subkey required")
@@ -85,7 +95,7 @@ def require_enabled(trust):
     need(trust.get("expected_test_url") == "https://izbhle.github.io/pdesktop/", "unexpected test host")
     need(trust.get("app_ref") == "app/io.github.izbhle.pdesktop.Dev/x86_64/test", "unexpected app ref")
 
-def request(trust, repo, issue, comment, requested_id):
+def request(trust, repo, issue, comment, requested_id, expected_tag=FIRST_TAG):
     identity(trust, repo)
     need(positive(requested_id) and comment.get("id") == requested_id, "comment ID mismatch")
     need(issue.get("id") == trust["release_issue_id"] and issue.get("number") == trust["release_issue_number"], "release issue mismatch")
@@ -95,7 +105,7 @@ def request(trust, repo, issue, comment, requested_id):
     need(issue.get("url") == expected and comment.get("issue_url") == expected, "comment parent mismatch")
     need(actor(trust,comment.get("user",{})) and comment.get("author_association") == "OWNER", "not canonical owner request")
     need(comment.get("created_at") == comment.get("updated_at"), "edited request rejected")
-    result = parse(comment.get("body"))
+    result = parse(comment.get("body"),expected_tag)
     need(result["pr"]==trust["release_issue_number"],"request is not pinned activation PR")
     need(time(issue["pull_request"]["merged_at"])<=time(comment["created_at"]),"request predates PR merge")
     result["request_id"] = requested_id
@@ -170,7 +180,7 @@ def prior(admitted, live):
     need(type(live) is dict, "unknown prior state")
     if live.get("state") == "absent":
         need(admitted["prior"] == "none", "first request prior mismatch")
-        need(admitted["tag"] == "v0.1.0", "initial test version mismatch")
+        need(admitted["tag"] == FIRST_TAG, "initial test version mismatch")
         return
     need(live.get("state") == "verified", "prior receipt not verified")
     receipt=live.get("receipt",{})
@@ -179,3 +189,54 @@ def prior(admitted, live):
     need(receipt.get("tag") != admitted["tag"] and version(admitted["tag"]) > version(receipt["tag"]), "duplicate or non-increasing tag")
     need(positive(receipt.get("request_id")) and admitted["request_id"] > receipt["request_id"], "duplicate or replayed request")
     need(time(admitted["requested_at"]) > time(receipt["requested_at"]), "stale request")
+
+
+def recovery_history(trust,repo,get):
+    """Read-only evidence for exactly one failed pre-signing first-store attempt."""
+    old=FAILED_FIRST
+    need(trust.get("failed_first_store")==old and trust.get("first_store_version")==FIRST_TAG,"unassessed recovery")
+    historical={**trust,"release_issue_number":old["pr"],"release_issue_id":old["issue_id"]}
+    issue=get(f"/issues/{old['pr']}")
+    tag_request=request(historical,repo,issue,get(f"/issues/comments/{old['tag_request']}"),old["tag_request"],old["tag"])
+    publication=request(historical,repo,issue,get(f"/issues/comments/{old['publication_request']}"),old["publication_request"],old["tag"])
+    need(publication["source"]==old["source"] and publication["tag_run"]==old["tag_run"] and publication["tag_request"]==old["tag_request"],"failed publication request differs")
+    prior_pr=get(f"/pulls/{old['pr']}")
+    need(prior_pr.get("number")==old["pr"] and prior_pr.get("merged") is True and actor(trust,prior_pr.get("user",{})) and prior_pr.get("merge_commit_sha")==old["source"] and prior_pr.get("base",{}).get("ref")=="main" and prior_pr.get("base",{}).get("repo",{}).get("id")==1520474093 and prior_pr.get("head",{}).get("repo",{}).get("id")==1520474093 and prior_pr.get("head",{}).get("sha")==publication["head"],"failed source PR differs")
+    need(get("/releases?per_page=1")==[],"unexpected GitHub release record")
+    ref=get("/git/ref/tags/"+old["tag"])
+    need(ref.get("ref")=="refs/tags/"+old["tag"] and ref.get("object",{}).get("type")=="tag" and ref["object"].get("sha")==old["tag_object"],"failed immutable tag changed")
+    annotation=get("/git/tags/"+old["tag_object"])
+    tag_run=get(f"/actions/runs/{old['tag_run']}")
+    tag_jobs=get(f"/actions/runs/{old['tag_run']}/jobs?per_page=100")
+    need(tag_jobs.get("total_count",101)<=100,"historical tag job inventory unbounded")
+    tag_history(publication,tag_request,tag_run,tag_jobs["jobs"],annotation)
+    run=get(f"/actions/runs/{old['publication_run']}")
+    need(run.get("id")==old["publication_run"] and run.get("path")==".github/workflows/test-store-release.yml" and run.get("event")=="issue_comment" and run.get("head_sha")==old["source"] and run.get("head_branch")=="main" and run.get("run_attempt")==1 and run.get("status")=="completed" and run.get("conclusion")=="failure" and run.get("actor",{}).get("id")==5260595 and run.get("repository",{}).get("id")==1520474093 and run.get("head_repository",{}).get("id")==1520474093 and run.get("display_title")==f"PDesktop test publication request {old['publication_request']}","failed publication run differs")
+    need(time(publication["requested_at"])<=time(run["updated_at"]),"failed request chronology differs")
+    jobs=get(f"/actions/runs/{old['publication_run']}/jobs?per_page=100")
+    expected={"admit":"success","build":"failure","sign":"skipped","test":"skipped","revalidate":"skipped","deploy":"skipped","live":"skipped"}
+    need(jobs.get("total_count")==len(expected) and len(jobs.get("jobs",[]))==len(expected),"failed run job inventory differs")
+    for name,conclusion in expected.items():
+        matches=[j for j in jobs["jobs"] if j.get("name")==name and j.get("conclusion")==conclusion and j.get("status")=="completed" and j.get("run_id")==old["publication_run"] and j.get("head_sha")==old["source"] and j.get("run_attempt")==1]
+        need(len(matches)==1,"failed run stage differs: "+name)
+        if name=="build": need(matches[0].get("id")==old["build_job"],"failed build job differs")
+    return run["updated_at"]
+
+
+def no_conflicting_publication(trust,get,exclude_run=None):
+    """Bounded actual in-flight owner publication inventory, not unrelated comments."""
+    anchors={f"https://api.github.com/repos/Izbhle/pdesktop/issues/{n}" for n in (FAILED_FIRST["pr"],trust["release_issue_number"])}
+    for page in range(1,11):
+        history=get(f"/actions/workflows/test-store-release.yml/runs?event=issue_comment&per_page=100&page={page}")
+        need(history.get("total_count",1001)<=1000,"publication history exceeds bounded reconciliation")
+        for run in history["workflow_runs"]:
+            if run.get("id")==exclude_run or run.get("status")=="completed": continue
+            if run.get("actor",{}).get("id")!=5260595 or run.get("event")!="issue_comment": continue
+            title=run.get("display_title","")
+            match=re.fullmatch(r"PDesktop test publication request ("+NUM+r")",title)
+            need(match,"unreconciled owner publication run title")
+            comment=get("/issues/comments/"+match[1])
+            if not actor(trust,comment.get("user",{})) or comment.get("issue_url") not in anchors: continue
+            if isinstance(comment.get("body"),str) and comment["body"].startswith("PDesktop test publication request v1"):
+                raise Denied("conflicting in-flight first-store publication")
+        if len(history["workflow_runs"])<100: return
