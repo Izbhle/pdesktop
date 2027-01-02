@@ -13,6 +13,25 @@ mkdir -m 700 "$XDG_RUNTIME_DIR"
 # The runtime contributes four narrow defaults; compare the installed metadata
 # exactly rather than assuming manifest finish-args describe the entire sandbox.
 actual_permissions="$(flatpak info --user --show-permissions "$app")"
+# Validate the actual installed/exported app-ID-prefixed artwork, not just sources.
+location="$(flatpak info --user --show-location "$app")"
+python3 - "$location" "$app" <<'PY'
+import hashlib,struct,sys
+from pathlib import Path
+root=Path(sys.argv[1]);app=sys.argv[2]
+assert (root/"export/share/applications"/(app+".desktop")).is_file()
+assert ("Icon="+app+"\n") in (root/"export/share/applications"/(app+".desktop")).read_text()
+hashes=set()
+for suffix in ("",".mail",".calendar",".lumo"):
+    name=app+suffix+".png"
+    installed=root/"files/share/icons/hicolor/128x128/apps"/name
+    exported=root/"export/share/icons/hicolor/128x128/apps"/name
+    raw=installed.read_bytes()
+    assert raw==exported.read_bytes() and raw[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">II",raw[16:24])==(128,128)
+    hashes.add(hashlib.sha256(raw).digest())
+assert len(hashes)==4
+print("Actual installed and exported four distinct 128px app/service icons verified.")
+PY
 printf '%s\n' "$actual_permissions"
 expected_permissions="$(cat <<'EOF'
 [Context]
@@ -113,6 +132,9 @@ if ! run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fix
 fi
 cat "$tmp/notification.log" "$tmp/portal.log"
 grep -q 'Notification fixture passed:' "$tmp/notification.log"
+run_app --user --env=QT_QPA_PLATFORM=wayland --unshare=network "$app" --fixture-notification-consent >"$tmp/consent.log" 2>&1 || { cat "$tmp/consent.log"; exit 1; }
+cat "$tmp/consent.log"
+grep -q 'Notification consent persisted across process restart' "$tmp/consent.log"
 grep -q 'same-tag replacement and independent services' "$tmp/portal.log"
 grep -q 'final withdrawal and no active notices' "$tmp/portal.log"
 if grep -q 'PRIVATE_MARKER_NOT_FOR_NATIVE\|unexpected payload' "$tmp/portal.log" "$tmp/notification.log"; then exit 1; fi
