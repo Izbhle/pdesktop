@@ -19,7 +19,7 @@ jobs:
       - name: Install disposable runner test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder dbus-x11 kio6 kde-cli-tools libkf6kio-dev qt6-base-dev cmake g++ gnome-keyring xdg-desktop-portal xdg-desktop-portal-gtk unzip
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder dbus-x11 kio6 kde-cli-tools libkf6kio-dev qt6-base-dev cmake g++ gnome-keyring xdg-desktop-portal xdg-desktop-portal-gtk fuse3 unzip
           dpkg-query -W flatpak flatpak-builder kio6 libkf6kio-dev qt6-base-dev gnome-keyring xdg-desktop-portal
       - name: Installed synthetic companion readiness
         run: dbus-run-session -- bash companion/drive/run.sh

@@ -8,7 +8,27 @@ src="$PWD"
 tmp="$(mktemp -d)"
 app=io.github.izbhle.pdesktop.DriveReadiness
 other="$app.Other"
-trap 'flatpak kill "$app" >/dev/null 2>&1 || true; for id in "$app" "$other"; do flatpak uninstall --user --noninteractive -y --delete-data "$id" >/dev/null 2>&1 || true; done; rm -rf "$tmp"' EXIT
+cleanup() {
+  status=$?
+  trap - EXIT
+  flatpak kill "$app" >/dev/null 2>&1 || true
+  for id in "$app" "$other"; do
+    flatpak uninstall --user --noninteractive -y --delete-data "$id" >/dev/null 2>&1 || true
+  done
+  # The private disposable session can create a document-portal FUSE mount.
+  # Unmount only this exact temporary path before deleting the fixture tree.
+  if mountpoint -q "$tmp/runtime/doc"; then
+    fusermount3 -u "$tmp/runtime/doc" || status=1
+  fi
+  if ! mountpoint -q "$tmp/runtime/doc"; then
+    rm -rf "$tmp" || status=1
+  else
+    printf '%s\n' 'Private document portal mount cleanup blocked; fixture remains on disposable runner.' >&2
+    status=1
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
 export XDG_RUNTIME_DIR="$tmp/runtime" XDG_CONFIG_HOME="$tmp/config" XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data"
 export QT_QPA_PLATFORM=offscreen QT_LOGGING_RULES="*.debug=false" XDG_CURRENT_DESKTOP=GNOME
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME"

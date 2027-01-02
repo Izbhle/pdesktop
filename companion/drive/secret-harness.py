@@ -9,7 +9,7 @@ def operation(app,op,provided=False,denied=False):
     if denied:args.append("--no-talk-name=org.freedesktop.portal.Desktop")
     args.extend([app,"/app/share/drive-readiness/secret-probe.ts",op])
     try:
-        p=subprocess.run(args,input=(token+"\n" if provided else ""),capture_output=True,timeout=20)
+        p=subprocess.run(args,input=((token+"\n").encode() if provided else b""),capture_output=True,timeout=20)
     except subprocess.TimeoutExpired as e:
         if token.encode() in (e.stdout or b"")+(e.stderr or b""):raise RuntimeError("secret output leakage")
         return "timeout"
