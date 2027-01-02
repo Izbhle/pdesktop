@@ -15,7 +15,7 @@ def get(path):
 def prior_state(exclude=None):
     require_enabled(T)
     identity(T,get(""))
-    need(P["enabled"] is True and P["control_pr"]==25 and P["control_issue_id"]==7441821814,"wrong recovery control")
+    need(P["enabled"] is True and P["control_pr"]==26 and P["control_issue_id"]==7446041891,"wrong recovery control")
     old=get("/git/ref/tags/v0.1.1")
     need(old["object"]=={**old["object"],"type":"tag","sha":P["tag_object"]},"tag object mismatch")
     tag=get("/git/tags/"+P["tag_object"])
@@ -31,11 +31,14 @@ def prior_state(exclude=None):
     for j in jobs["jobs"]:
         need(j["name"] in stages and (j["id"],j["conclusion"])==stages[j["name"]] and j["head_sha"]==P["source"] and j["run_attempt"]==1 and j["run_id"]==P["publication_run"] and j["status"]=="completed","prior job mismatch")
     deployments=get("/deployments?environment=github-pages&per_page=100")
-    need(len(deployments)==1 and deployments[0]["id"]==P["failed_deployment"] and deployments[0]["sha"]==P["source"] and deployments[0]["ref"]=="main","unexpected Pages deployment")
+    expected_deployments={P["failed_deployment"]:P["source"],P["second_deployment"]:P["prior_recovery_control"]}
+    need(len(deployments)==2 and {d["id"]:d["sha"] for d in deployments}==expected_deployments and all(d["ref"]=="main" and d["environment"]=="github-pages" for d in deployments),"unexpected Pages deployment")
     statuses=get(f"/deployments/{P['failed_deployment']}/statuses?per_page=100")
     need(len(statuses)==2 and [(s["id"],s["state"]) for s in statuses]==[(P["failed_status"],"failure"),(P["progress_status"],"in_progress")],"unexpected deployment status")
+    second=get(f"/deployments/{P['second_deployment']}/statuses?per_page=100")
+    need([[x["id"],x["state"]] for x in second]==P["second_statuses"],"unexpected second deployment status")
     need(get("/releases?per_page=1")==[],"unexpected GitHub release")
-    for path in ("","pdesktop-test.flatpakrepo","pdesktop-test.flatpakref","pdesktop-test-public.asc","repo/summary","repo/summary.idx","release-receipt.json","release-receipt.json.sig"):
+    for path in ("","index.html","pdesktop-test.flatpakrepo","pdesktop-test.flatpakref","pdesktop-test-public.asc","repo/summary","repo/summary.idx","release-receipt.json","release-receipt.json.sig"):
         need(fetch(T["expected_test_url"]+path,allow_absent=True) is None,"live state exists")
     no_conflicting_publication(T,get)
     for ident,pin in P["artifacts"].items():
@@ -56,8 +59,30 @@ def prior_state(exclude=None):
     need(previous_jobs["total_count"]==3 and len(previous_jobs["jobs"])==3 and {j["name"] for j in previous_jobs["jobs"]}==set(expected_previous),"previous validation job inventory differs")
     for j in previous_jobs["jobs"]:
         need((j["id"],j["conclusion"])==expected_previous[j["name"]] and j["head_sha"]==P["previous_control"] and j["run_id"]==P["previous_control_validation"] and j["run_attempt"]==1 and j["status"]=="completed","previous readiness stage differs")
-    print("Exact previous control failed readiness stage; immutable application lineage preserved.")
-    print("Exact prior accepted run, one failed environment deployment, three unexpired artifacts and eight HTTPS404 verified.")
+    # Exact earlier one-shot operation was completed, with only Pages deployment
+    # failed; preserve immutable application and both control revisions.
+    older=get("/pulls/25")
+    need(older["merged"] is True and older["merge_commit_sha"]==P["prior_recovery_control"] and older["head"]["sha"]==P["prior_recovery_head"] and actor(T,older["user"]) and older["base"]["repo"]["id"]==1520474093 and older["head"]["repo"]["id"]==1520474093,"earlier recovery control differs")
+    commit=get("/git/commits/"+P["prior_recovery_control"])
+    need([x["sha"] for x in commit["parents"]]==[P["previous_control"],P["prior_recovery_head"]] and commit["tree"]["sha"]==get("/git/commits/"+P["prior_recovery_head"])["tree"]["sha"],"earlier recovery lineage differs")
+    review=get(f"/pulls/25/reviews/{P['prior_recovery_review']}")
+    need(review["commit_id"]==P["prior_recovery_head"] and review["body"]=="PDesktop independent verdict: APPROVE\nHead: "+P["prior_recovery_head"] and actor(T,review["user"]) and review["state"] in ("COMMENTED","APPROVED"),"earlier recovery review differs")
+    old_parent=get("/issues/25")
+    old_request=get(f"/issues/comments/{P['prior_recovery_request']}")
+    need(old_parent["id"]==P["prior_recovery_issue"] and old_parent["number"]==25 and actor(T,old_parent["user"]) and old_parent["pull_request"]["merged_at"] and old_request["issue_url"]==API+"/issues/25" and old_request["id"]==P["prior_recovery_request"] and actor(T,old_request["user"]) and old_request["author_association"]=="OWNER" and old_request["created_at"]==old_request["updated_at"],"earlier recovery canonical request differs")
+    need(old_request["body"]=="PDesktop test deployment recovery request v1\nControl: f943ff259bb77807a198e8d04358a30b4199f9b7\nHead: 9dd17df32943e17effcf78fbf8fca85947b938b0\nReview: 6587728211\nOrdinary: 53240328737\nSecurity: 53240328712\nSigned-proof: 53240328674\nRelease-validation: 53240328652\nPR-Ordinary: 53239724897\nPR-Security: 53239724922\nPR-Signed-proof: 53239724968\nPR-Release-validation: 53239724906\nTag: v0.1.1\nSource: 43ad6489f9dea1af8dcd4235114b0223cde2dfc4\nTag-object: e960c479c9ec7f96fb1c1c695015622aabfe18e9\nPublication-run: 53227803096\nPublication-request: 8295465583\nFailed-deployment: 9015524792\nPages-artifact: 18436497790\nSigned-artifact: 18435589435\nAdmission-artifact: 18435743887","earlier recovery exact payload differs")
+    old_run=get(f"/actions/runs/{P['prior_recovery_run']}")
+    need(old_run["head_sha"]==P["prior_recovery_control"] and old_run["run_attempt"]==1 and old_run["status"]=="completed" and old_run["conclusion"]=="failure" and old_run["event"]=="issue_comment" and old_run["path"]==".github/workflows/test-store-recovery.yml" and old_run["display_title"]==f"PDesktop test deployment recovery {P['prior_recovery_request']}" and old_run["actor"]["id"]==5260595 and old_run["repository"]["id"]==1520474093 and old_run["head_repository"]["id"]==1520474093,"earlier recovery run differs")
+    earlier_jobs=get(f"/actions/runs/{P['prior_recovery_run']}/jobs?per_page=100")
+    expected_earlier={"verify":(164986856489,"success"),"revalidate":(164987036208,"success"),"deploy":(164987124944,"failure"),"live":(164987197556,"skipped")}
+    need(earlier_jobs["total_count"]==4 and len(earlier_jobs["jobs"])==4 and {x["name"] for x in earlier_jobs["jobs"]}==set(expected_earlier),"earlier recovery job inventory differs")
+    for x in earlier_jobs["jobs"]:
+        need((x["id"],x["conclusion"])==expected_earlier[x["name"]] and x["head_sha"]==P["prior_recovery_control"] and x["run_id"]==P["prior_recovery_run"] and x["run_attempt"]==1 and x["status"]=="completed","earlier recovery stage differs")
+    old_pin=P["prior_recovery_artifact"]
+    a=get("/actions/artifacts/"+str(old_pin["id"]))
+    need(a["name"]=="github-pages" and a["workflow_run"]["id"]==P["prior_recovery_run"] and a["workflow_run"]["head_sha"]==P["prior_recovery_control"] and a["digest"]=="sha256:"+old_pin["sha256"] and a["expires_at"]==old_pin["expires"] and a["size_in_bytes"]==old_pin["size"] and not a["expired"],"earlier recovery artifact differs")
+    print("Exact previous control failure and prior one-shot deployment failure lineage preserved.")
+    print("Exact prior accepted run, two exact failed environment deployments, three original unexpired artifacts and prior recovery artifact and nine HTTPS404 verified.")
     return admitted
 def download(ident,root,expected_name,pin=None):
     # The artifact REST endpoint returns a short-lived signed HTTPS redirect.
@@ -122,14 +147,17 @@ def verify_artifacts(root,admitted):
     need(all(k in listing and listing[k]==v for k,v in pages.items()),"unexpected/different prior Pages bytes")
     missing=set(listing)-set(pages)
     need(missing<= {".nojekyll"},"unexpected prior Pages omission")
-    output=root/"validated.tar"
-    if not missing: shutil.copyfile(original,output)
-    else:
-        with tarfile.open(output,"w",dereference=True) as tar:
-            for name in sorted(listing): tar.add(site/name,arcname=name,recursive=False)
-    need(unpack_pages(output,root/"validated")==listing,"repacked Pages inventory mismatch")
-    print("Verified original signed site and Pages artifact; packaging omissions:",sorted(missing))
-    return digest(output),digest(site/"release-receipt.json"),digest(site/"release-receipt.json.sig")
+    earlier=root/"earlier";earlier.mkdir()
+    prior=P["prior_recovery_artifact"]
+    earlier_tar=download(prior["id"],earlier,"artifact.tar",prior)
+    need(digest(earlier_tar)==prior["tar"] and unpack_pages(earlier_tar,earlier/"tree")==listing,"earlier exact recovery tar differs")
+    wrapper=Path("release/first-store-index.html")
+    need(digest(wrapper)==P["index_sha256"] and wrapper.stat().st_size==P["index_size"] and "index.html" not in listing,"entry wrapper pin differs")
+    shutil.copyfile(wrapper,site/"index.html")
+    expected={**listing,"index.html":{"size":P["index_size"],"sha256":P["index_sha256"]}}
+    need(inventory(site)==expected,"entry wrapper changed signed tree")
+    print("Verified original signed site, earlier transport, and separately pinned entry wrapper; original Pages omission:",sorted(missing))
+    return expected,digest(site/"release-receipt.json"),digest(site/"release-receipt.json.sig")
 
 def control_request():
     need(os.environ.get("GITHUB_EVENT_NAME")=="issue_comment" and os.environ.get("GITHUB_REF")=="refs/heads/main" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1" and os.environ.get("GITHUB_ACTOR_ID")=="5260595","wrong recovery event")
@@ -137,27 +165,27 @@ def control_request():
     need(sha==os.environ.get("GITHUB_SHA")==os.environ.get("GITHUB_WORKFLOW_SHA") and os.environ.get("GITHUB_WORKFLOW_REF")=="Izbhle/pdesktop/.github/workflows/test-store-recovery.yml@refs/heads/main","wrong current control")
     ident=int(os.environ["REQUEST_COMMENT_ID"]); run_id=int(os.environ["GITHUB_RUN_ID"])
     need(positive(ident) and positive(run_id),"invalid recovery request/run ID")
-    c=get(f"/issues/comments/{ident}"); issue=get("/issues/25")
-    need(issue["id"]==P["control_issue_id"] and issue["number"]==25 and issue["state"]=="closed" and actor(T,issue["user"]) and issue["pull_request"]["merged_at"] and c["id"]==ident and c["issue_url"]==issue["url"] and actor(T,c["user"]) and c["author_association"]=="OWNER" and c["created_at"]==c["updated_at"] and issue["url"]==API+"/issues/25" and issue["pull_request"]["url"]==API+"/pulls/25" and time(issue["pull_request"]["merged_at"])<=time(c["created_at"]),"wrong recovery comment")
+    c=get(f"/issues/comments/{ident}"); issue=get("/issues/26")
+    need(issue["id"]==P["control_issue_id"] and issue["number"]==26 and issue["state"]=="closed" and actor(T,issue["user"]) and issue["pull_request"]["merged_at"] and c["id"]==ident and c["issue_url"]==issue["url"] and actor(T,c["user"]) and c["author_association"]=="OWNER" and c["created_at"]==c["updated_at"] and issue["url"]==API+"/issues/26" and issue["pull_request"]["url"]==API+"/pulls/26" and time(issue["pull_request"]["merged_at"])<=time(c["created_at"]),"wrong recovery comment")
     event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     need(event["action"]=="created" and actor(T,event["sender"]) and event["issue"]["id"]==P["control_issue_id"] and event["repository"]["id"]==1520474093 and all(event["comment"][k]==c[k] for k in ("id","body","issue_url","created_at","updated_at")),"event/server mismatch")
-    pattern=r"PDesktop test deployment recovery request v1\nControl: ("+SHA+r")\nHead: ("+SHA+r")\nReview: ("+NUM+r")\nOrdinary: ("+NUM+r")\nSecurity: ("+NUM+r")\nSigned-proof: ("+NUM+r")\nRelease-validation: ("+NUM+r")\nPR-Ordinary: ("+NUM+r")\nPR-Security: ("+NUM+r")\nPR-Signed-proof: ("+NUM+r")\nPR-Release-validation: ("+NUM+r")\nTag: v0\.1\.1\nSource: "+P["source"]+r"\nTag-object: "+P["tag_object"]+r"\nPublication-run: 53227803096\nPublication-request: 8295465583\nFailed-deployment: 9015524792\nPages-artifact: 18436497790\nSigned-artifact: 18435589435\nAdmission-artifact: 18435743887"
+    pattern=r"PDesktop final hosting recovery request v1\nControl: ("+SHA+r")\nHead: ("+SHA+r")\nReview: ("+NUM+r")\nOrdinary: ("+NUM+r")\nSecurity: ("+NUM+r")\nSigned-proof: ("+NUM+r")\nRelease-validation: ("+NUM+r")\nPR-Ordinary: ("+NUM+r")\nPR-Security: ("+NUM+r")\nPR-Signed-proof: ("+NUM+r")\nPR-Release-validation: ("+NUM+r")\nTag: v0\.1\.1\nSource: "+P["source"]+r"\nTag-object: "+P["tag_object"]+r"\nPublication-run: 53227803096\nPublication-request: 8295465583\nFailed-deployment: 9015524792\nPages-artifact: 18436497790\nSigned-artifact: 18435589435\nAdmission-artifact: 18435743887\nPrior-recovery-run: 53275816379\nPrior-recovery-request: 8303306578\nPrior-recovery-artifact: 18456991040\nEntry-sha256: "+P["index_sha256"]
     match=re.fullmatch(pattern,c["body"]);need(match,"wrong recovery grammar")
     values=match.groups();need(values[0]==sha,"control moved")
-    pr=get("/pulls/25");review=get("/pulls/25/reviews/"+values[2])
-    evidence={"source":sha,"head":values[1],"review":int(values[2]),"pr":25,"tag":"v0.1.1","requested_at":c["created_at"]}
+    pr=get("/pulls/26");review=get("/pulls/26/reviews/"+values[2])
+    evidence={"source":sha,"head":values[1],"review":int(values[2]),"pr":26,"tag":"v0.1.1","requested_at":c["created_at"]}
     for key,value in zip((*WORKFLOWS,*PR_WORKFLOWS),values[3:]): evidence[key]=int(value)
     runs={k:get(f"/actions/runs/{evidence[k]}") for k in (*WORKFLOWS,*PR_WORKFLOWS)}
     tree=lambda x:get("/git/commits/"+x)["tree"]["sha"]
     source(evidence,sha,pr,review,"identical",runs,"0.1.1",tree(values[1]),tree(sha))
-    need([p["sha"] for p in get("/git/commits/"+sha)["parents"]]==[P["previous_control"],values[1]],"wrong recovery parent")
+    need([p["sha"] for p in get("/git/commits/"+sha)["parents"]]==[P["prior_recovery_control"],values[1]],"wrong recovery parent")
     for key,head in (("validation",sha),("pr_validation",values[1])):
         jobs=get(f"/actions/runs/{evidence[key]}/jobs?per_page=100")
         need(jobs["total_count"]<=100,"unbounded validation job inventory")
         for name in ("validate-source","verify-deployment-recovery"):
             need(len([j for j in jobs["jobs"] if j["name"]==name and j["head_sha"]==head and j["run_id"]==evidence[key] and j["run_attempt"]==1 and j["status"]=="completed" and j["conclusion"]=="success"])==1,"actual validation job missing")
     current=get(f"/actions/runs/{run_id}")
-    title=f"PDesktop test deployment recovery {ident}"
+    title=f"PDesktop final hosting recovery {ident}"
     need(current["display_title"]==title and current["head_sha"]==sha and current["run_attempt"]==1 and current["event"]=="issue_comment" and current["actor"]["id"]==5260595 and current["path"]==".github/workflows/test-store-recovery.yml" and current["head_branch"]=="main" and current["repository"]["id"]==1520474093 and current["head_repository"]["id"]==1520474093 and current["status"]=="in_progress" and time(c["created_at"])<=time(current["created_at"]),"wrong recovery run")
     seen=False
     for page in range(1,11):
@@ -166,6 +194,13 @@ def control_request():
         for r in history["workflow_runs"]:
             if r["id"]==run_id: seen=True
             elif r["display_title"]==title: raise Denied("duplicate recovery request")
+            elif r["id"]==P["prior_recovery_run"]: continue
+            elif r["status"]!="completed" and r.get("actor",{}).get("id")==5260595:
+                candidate=re.fullmatch(r"PDesktop final hosting recovery ("+NUM+r")",r.get("display_title",""))
+                if candidate:
+                    other=get("/issues/comments/"+candidate[1])
+                    if actor(T,other.get("user",{})) and other.get("issue_url")==API+"/issues/26" and isinstance(other.get("body"),str) and other["body"].startswith("PDesktop final hosting recovery request v1"):
+                        raise Denied("conflicting in-flight final recovery")
             elif r["status"]=="completed" and r["conclusion"] in ("success","failure"):
                 # Only a request with an actual executed recovery admission is terminal.
                 jobs=get(f"/actions/runs/{r['id']}/jobs?per_page=100")
@@ -173,38 +208,67 @@ def control_request():
         if len(history["workflow_runs"])<100: break
     need(seen,"missing current recovery run")
     return sha
+def ci_context():
+    if os.environ.get("GITHUB_EVENT_NAME")=="push":
+        pr=get("/pulls/26")
+        if pr.get("merge_commit_sha")!=os.environ["GITHUB_SHA"]:
+            print("Recovery readiness not applicable to unrelated main")
+            return False
+    else:
+        e=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+        pr=e["pull_request"]
+        need(os.environ.get("GITHUB_EVENT_NAME")=="pull_request" and pr["number"]==26 and actor(T,pr["user"]) and pr["head"]["repo"]["id"]==1520474093 and pr["base"]["repo"]["id"]==1520474093 and pr["base"]["ref"]=="main","wrong recovery CI context")
+    return True
+def emit(values):
+    with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+        for key,value in values.items(): print(f"{key}={value}",file=out)
+def current_artifact():
+    ident=os.environ["CURRENT_ARTIFACT_ID"]
+    need(re.fullmatch(NUM,ident),"invalid current artifact ID")
+    a=get("/actions/artifacts/"+ident)
+    current=get("/actions/runs/"+os.environ["GITHUB_RUN_ID"])
+    need(current["repository"]["id"]==1520474093 and current["head_repository"]["id"]==1520474093 and a["workflow_run"]["head_sha"]==current["head_sha"],"current Pages artifact head differs")
+    need(str(a["id"])==ident and a["name"]=="github-pages" and a["workflow_run"]["id"]==int(os.environ["GITHUB_RUN_ID"]) and not a["expired"] and re.fullmatch("sha256:"+DIGEST,a["digest"]),"current Pages artifact differs")
+    inventory_response=get(f"/actions/runs/{os.environ['GITHUB_RUN_ID']}/artifacts?per_page=100")
+    need(inventory_response["total_count"]<=100 and [x["id"] for x in inventory_response["artifacts"] if x["name"]=="github-pages"]==[a["id"]],"ambiguous current Pages artifact")
+    return a
+def verify_official_tar(tar,root,expected):
+    # The official GNU tar action archives "." with explicit directories.
+    with tarfile.open(tar,"r:*") as t:
+        members=t.getmembers()
+        need(members and members[0].name=="." and members[0].isdir(),"official Pages root directory missing")
+        expected_dirs={p.as_posix() for name in expected for p in PurePosixPath(name).parents}
+        dirs=[PurePosixPath(m.name).as_posix() for m in members if m.isdir()]
+        need(len(dirs)==len(set(dirs)) and set(dirs)==expected_dirs,"unexpected official Pages directory inventory")
+    need(unpack_pages(tar,root)==expected,"official Pages signed tree or wrapper differs")
 def main():
     mode=os.environ.get("RECOVERY_MODE")
-    if mode=="verify" or mode=="revalidate": control_request()
-    elif mode=="ci":
-        head=os.environ["GITHUB_SHA"]
-        if os.environ.get("GITHUB_EVENT_NAME")=="push":
-            pr=get("/pulls/25")
-            if pr.get("merge_commit_sha")!=head:
-                print("Recovery readiness not applicable to unrelated main")
-                return
-        else:
-            e=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-            need(e["pull_request"]["number"]==25 and e["pull_request"]["user"]["id"]==5260595 and e["pull_request"]["head"]["repo"]["id"]==1520474093,"wrong recovery CI context")
+    if mode in ("verify","revalidate") or mode=="post-upload" and os.environ.get("GITHUB_EVENT_NAME")=="issue_comment": control_request()
+    elif mode in ("ci","post-upload"):
+        if not ci_context(): return
     else: raise Denied("invalid recovery mode")
     admitted=prior_state()
-    if mode=="revalidate":
-        a=get("/actions/artifacts/"+os.environ["CURRENT_ARTIFACT_ID"])
-        need(a["name"]=="github-pages" and a["workflow_run"]["id"]==int(os.environ["GITHUB_RUN_ID"]) and a["digest"]=="sha256:"+os.environ["CURRENT_ARTIFACT_DIGEST"] and not a["expired"],"current Pages artifact differs")
-        inventory_response=get(f"/actions/runs/{os.environ['GITHUB_RUN_ID']}/artifacts?per_page=100")
-        need(inventory_response["total_count"]<=100 and len([x for x in inventory_response["artifacts"] if x["name"]=="github-pages"])==1,"ambiguous current Pages artifact")
-        with tempfile.TemporaryDirectory() as tmp:
-            tar=download(a["id"],Path(tmp),"artifact.tar",{"sha256":os.environ["CURRENT_ARTIFACT_DIGEST"]})
-            need(digest(tar)==os.environ["CURRENT_TAR_DIGEST"],"current Pages inner TAR differs")
-        print("Current Pages artifact ID/ZIP/inner TAR revalidated:",a["id"],a["digest"],os.environ["CURRENT_TAR_DIGEST"])
-        return
     with tempfile.TemporaryDirectory() as tmp:
-        result=verify_artifacts(Path(tmp),admitted)
-        if mode=="verify":
-            shutil.copyfile(Path(tmp)/"validated.tar",Path(os.environ["RUNNER_TEMP"])/"artifact.tar")
-            with open(os.environ["GITHUB_OUTPUT"],"a") as out:
-                for k,v in zip(("tar_digest","receipt_digest","signature_digest"),result): print(f"{k}={v}",file=out)
-    print("Exact accepted recovery artifact validation passed.")
+        root=Path(tmp)
+        expected,receipt_digest,signature_digest=verify_artifacts(root,admitted)
+        if mode in ("verify","ci"):
+            dest=Path(os.environ["RUNNER_TEMP"])/"accepted-site"
+            shutil.copytree(root/"site",dest)
+            need(inventory(dest)==expected,"accepted staging differs")
+            emit({"prepared":"true","receipt_digest":receipt_digest,"signature_digest":signature_digest})
+        else:
+            a=current_artifact()
+            tarroot=root/"current";tarroot.mkdir()
+            tar=download(a["id"],tarroot,"artifact.tar",{"sha256":a["digest"].removeprefix("sha256:")})
+            verify_official_tar(tar,tarroot/"tree",expected)
+            if mode=="post-upload":
+                local=Path(os.environ["RUNNER_TEMP"])/"artifact.tar"
+                need(digest(local)==digest(tar),"official local TAR and uploaded bytes differ")
+                emit({"tar_digest":digest(tar),"artifact_digest":a["digest"].removeprefix("sha256:")})
+            else:
+                need(a["digest"]=="sha256:"+os.environ["CURRENT_ARTIFACT_DIGEST"] and digest(tar)==os.environ["CURRENT_TAR_DIGEST"],"current Pages wrapper/TAR differs")
+            print("Official Pages artifact ID/ZIP/inner TAR revalidated:",a["id"],a["digest"],digest(tar))
+    print("Exact accepted signed bytes and separately pinned wrapper validation passed.")
 if __name__=="__main__":
     try: main()
     except Exception as exc: raise SystemExit("Recovery refused: "+(str(exc) if isinstance(exc,Denied) else type(exc).__name__))
