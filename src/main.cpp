@@ -414,7 +414,7 @@ public:
                 connect(testAction,&QAction::triggered,this,[this,service]{
                     const auto result=presenter_->testDesktop(service);
                     if(result!=NotificationPresenter::Delivery::Accepted)
-                        QMessageBox::information(window(service),QStringLiteral("Desktop notifications"),result==NotificationPresenter::Delivery::Denied
+                        QMessageBox::information(this->window(service),QStringLiteral("Desktop notifications"),result==NotificationPresenter::Delivery::Denied
                             ?QStringLiteral("The desktop has denied notifications for PDesktop. Desktop permission and website permission are separate. PDesktop cannot change desktop permission.")
                             :QStringLiteral("The desktop notification portal is unavailable. No native notification was accepted."));
                 });
