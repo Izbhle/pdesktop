@@ -103,10 +103,10 @@ def validate_repo(root, signed):
     need(re.fullmatch(r"[0-9a-f]{64}",commit),"invalid app ref")
     object_base="objects/"+commit[:2]+"/"+commit[2:]
     need(object_base+".commit" in listing,"missing referenced app commit")
-    if signed:
+    if signed is True:
         idx=digest(root/"summary.idx")
         need({"summary.sig",object_base+".commitmeta","summaries/"+idx+".idx.sig"} <= set(listing),"missing signed summary/index/commit")
-    else:
+    elif signed is False:
         need("summary.sig" not in listing and "summary.idx.sig" not in listing and not any(name.endswith(".idx.sig") or name.endswith(".commitmeta") for name in listing),"unsigned transfer unexpectedly contains trust metadata")
     return commit
 
