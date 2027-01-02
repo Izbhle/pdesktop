@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tray.h"
+#include "icons.h"
 #include <QAction>
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -33,19 +34,13 @@ QSet<QString> ownTrayConnections(unsigned upperBound) {
     return names;
 }
 QIcon iconFor(pdesktop::Service service,bool dot=false) {
-    QPixmap pix(48,48); pix.fill(Qt::transparent);
-    QPainter p(&pix); p.setRenderHint(QPainter::Antialiasing);
-    p.setPen(QPen(Qt::white,3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-    if(service==pdesktop::Service::Mail) {
-        p.drawRoundedRect(QRectF(6,12,36,24),3,3);
-        p.drawLine(QPointF(7,14),QPointF(24,27)); p.drawLine(QPointF(24,27),QPointF(41,14));
-    } else {
-        p.drawRoundedRect(QRectF(8,10,32,30),3,3);
-        p.drawLine(QPointF(8,19),QPointF(40,19));
-        p.drawLine(QPointF(17,7),QPointF(17,14)); p.drawLine(QPointF(31,7),QPointF(31,14));
-        p.drawRect(QRectF(15,25,5,5)); p.drawRect(QRectF(27,25,5,5));
+    QPixmap pix=pdesktop::serviceIcon(service).pixmap(48,48);
+    if(pix.isNull())return pdesktop::suiteIcon();
+    if(dot && service==pdesktop::Service::Mail){
+        QPainter p(&pix);p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor("#16212d"),2));p.setBrush(QColor("#ffe066"));
+        p.drawEllipse(QRectF(32,2,14,14));
     }
-    if(dot && service==pdesktop::Service::Mail){p.setPen(QPen(Qt::black,2));p.setBrush(QColor(255,255,255));p.drawEllipse(QRectF(32,3,13,13));}
     return QIcon(pix);
 }
 }

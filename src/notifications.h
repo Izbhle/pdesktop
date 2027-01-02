@@ -19,6 +19,8 @@ public:
                           std::function<void(Service)> activate,std::function<void(Service)> accepted,std::function<void()> invalidated);
     ~NotificationPresenter() override;
     void present(std::unique_ptr<QWebEngineNotification> notice);
+    enum class Delivery { Accepted, Denied, Unavailable };
+    Delivery testDesktop(Service service);
     void clear(Service service);
     void clearAll();
     size_t count(Service service) const;
@@ -37,6 +39,7 @@ private:
     std::function<void(Service)> activate_,accepted_;
     std::function<void()> invalidated_;
     std::map<QString,Entry> entries_;
+    std::map<QString,Service> tests_;
     QTimer expiry_;
     QDBusServiceWatcher watcher_;
     bool listening_=false;

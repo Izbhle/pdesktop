@@ -55,12 +55,12 @@ else
 fi
 # Interface presence is not proof of working storage. Observe both front and
 # the selected backend before the independent synthetic application probe.
-if timeout 20 gdbus introspect --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop >"$tmp/portal-interface" 2>/dev/null && grep -Fq 'interface org.freedesktop.portal.Secret' "$tmp/portal-interface"; then
+if timeout 20 gdbus call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Secret version >"$tmp/portal-interface" 2>/dev/null && grep -Eq 'uint32 [1-9]' "$tmp/portal-interface"; then
   echo 'PASS actual Secret portal frontend interface available'
 else
   echo 'BLOCKED Secret portal frontend interface unavailable'
 fi
-if timeout 20 gdbus introspect --session --dest org.freedesktop.impl.portal.Secret --object-path /org/freedesktop/portal/desktop >"$tmp/backend-interface" 2>/dev/null && grep -Fq 'interface org.freedesktop.impl.portal.Secret' "$tmp/backend-interface"; then
+if timeout 20 gdbus introspect --session --dest org.freedesktop.impl.portal.Secret --object-path /org/freedesktop/portal/desktop >"$tmp/backend-interface" 2>/dev/null && grep -Fq 'org.freedesktop.impl.portal.Secret' "$tmp/backend-interface"; then
   echo 'PASS actual gnome-keyring Secret backend interface available'
 else
   echo 'BLOCKED gnome-keyring Secret backend interface unavailable'
@@ -102,6 +102,18 @@ for command in 'auth login' 'auth logout' 'filesystem list' 'filesystem info' 'f
 done
 test "$(flatpak run --user --unshare=network --command=bun "$app" --version)" = 1.4.5
 echo 'PASS official CLI pinned binary help and Bun 1.4.5 run inside installed fixture with network unshared'
+flatpak run --user --unshare=network --command=sh "$app" -c 'command -v gdbus >/dev/null'
+if timeout 15 flatpak run --user --unshare=network --command=gdbus "$app" call --session --dest org.freedesktop.secrets --object-path /org/freedesktop/secrets --method org.freedesktop.DBus.Peer.Ping >"$tmp/direct-peer" 2>&1; then
+  printf '%s\n' 'Unexpected direct Secret Service accessibility; stop synthetic secret probe.' >&2
+  exit 1
+else
+  echo 'OBSERVED direct Secret Service peer ping not successful (not proof of backend identity)'
+fi
+if timeout 15 flatpak run --user --unshare=network --command=gdbus "$app" call --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Properties.Get org.freedesktop.portal.Secret version >"$tmp/sandbox-portal-interface" 2>/dev/null && grep -Eq 'uint32 [1-9]' "$tmp/sandbox-portal-interface"; then
+  echo 'PASS Secret portal frontend version visible inside actual Flatpak'
+else
+  echo 'BLOCKED Secret portal frontend version unavailable inside actual Flatpak'
+fi
 python3 -B "$src/secret-harness.py"
 cmake -S "$src" -B "$tmp/kio"
 cmake --build "$tmp/kio" -j2

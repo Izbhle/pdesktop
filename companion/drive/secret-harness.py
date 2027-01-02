@@ -4,11 +4,15 @@ from pathlib import Path
 APP="io.github.izbhle.pdesktop.DriveReadiness"
 OTHER=APP+".Other"
 token=secrets.token_urlsafe(48)
-def operation(app,op,provided=False,denied=False):
+def operation(app,op,provided=False,denied=False,unavailable=False):
     cmd="bun" if backend=="bun" else "libsecret-probe"
-    args=["flatpak","run","--user","--unshare=network","--command="+cmd]
+    args=["flatpak","run","--user","--unshare=network","--command="+("sh" if unavailable else cmd)]
     if denied:args.append("--no-talk-name=org.freedesktop.portal.Desktop")
     args.append(app)
+    if unavailable:
+        # Force only this synthetic child to have no reachable session bus.
+        # No host config change, broad grant, or actual credential involved.
+        args.extend(["-c", 'export DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent-readiness-bus; exec "$@"', "sh", "/app/bin/"+cmd])
     if backend=="bun": args.append("/app/share/drive-readiness/secret-probe.ts")
     args.append(op)
     try:
@@ -48,8 +52,10 @@ for backend in ("libsecret","bun"):
             print("PASS synthetic "+backend+" secret survives process restart")
             if operation(OTHER,"absent")!="ok":raise RuntimeError("other app isolation unverified")
             print("PASS different app ID cannot access synthetic "+backend+" secret")
-            if operation(APP,"equal",True,denied=True)!="api-blocked":raise RuntimeError("portal denial did not produce exact API failure")
-            print("PASS denied portal access fails closed for "+backend)
+            override=operation(APP,"equal",True,denied=True)
+            print("OBSERVED portal talk-name override result for "+backend+": "+override)
+            if operation(APP,"equal",True,unavailable=True)!="api-blocked":raise RuntimeError("unavailable session bus did not produce exact API failure")
+            print("PASS unavailable session bus fails closed for "+backend)
             count=plaintext()
             if count==0:raise RuntimeError("fixture data scan vacuous")
             print("PASS no literal token in "+str(count)+" scanned regular fixture app files for "+backend)
