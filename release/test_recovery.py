@@ -19,6 +19,17 @@ class RecoveryTests(unittest.TestCase):
                     self.assertEqual(len(unpack_pages(archive,root/"out")),1)
                 else:
                     with self.assertRaises((Denied,FileExistsError)): unpack_pages(archive,root/"out")
+    def test_historical_readiness_lookup_uses_scoped_token_and_skips_unrelated_main(self):
+        import json,os
+        from unittest.mock import patch
+        import test_store_absence
+        prior={"number":23,"user":{"id":5260595},"base":{"ref":"main","repo":{"id":1520474093}},"head":{"repo":{"id":1520474093}},"merged":True,"merge_commit_sha":"a"*40}
+        with tempfile.TemporaryDirectory() as tmp:
+            event=Path(tmp)/"event.json";event.write_text("{}")
+            env={"GITHUB_REPOSITORY_ID":"1520474093","GITHUB_REPOSITORY_OWNER_ID":"5260595","GITHUB_EVENT_NAME":"push","GITHUB_REF":"refs/heads/main","GITHUB_SHA":"b"*40,"GITHUB_EVENT_PATH":str(event),"GH_TOKEN":"synthetic-read-only"}
+            with patch.dict(os.environ,env,clear=True),patch.object(test_store_absence,"fetch",return_value=json.dumps(prior).encode()) as call:
+                test_store_absence.main()
+                call.assert_called_once_with(test_store_absence.API+"/pulls/23","synthetic-read-only")
     def test_control_workflow_is_deployment_only(self):
         w=Path(".github/workflows/test-store-recovery.yml").read_text()
         for bad in ("pull_request_target","workflow_dispatch:","push:","pull_request:","secrets.","contents: write","pdesktop-test-signing","build-sign","flatpak-builder"):

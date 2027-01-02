@@ -15,7 +15,7 @@ def get(path):
 def prior_state(exclude=None):
     require_enabled(T)
     identity(T,get(""))
-    need(P["enabled"] is True and P["control_pr"]==24 and P["control_issue_id"]==7441086781,"wrong recovery control")
+    need(P["enabled"] is True and P["control_pr"]==25 and P["control_issue_id"]==7441821814,"wrong recovery control")
     old=get("/git/ref/tags/v0.1.1")
     need(old["object"]=={**old["object"],"type":"tag","sha":P["tag_object"]},"tag object mismatch")
     tag=get("/git/tags/"+P["tag_object"])
@@ -41,6 +41,17 @@ def prior_state(exclude=None):
     for ident,pin in P["artifacts"].items():
         a=get("/actions/artifacts/"+ident)
         need(str(a["id"])==ident and a["workflow_run"]["id"]==P["publication_run"] and a["workflow_run"]["head_sha"]==P["source"] and a["name"]==pin["name"] and a["digest"]=="sha256:"+pin["sha256"] and a["expires_at"]==pin["expires"] and not a["expired"] and time(a["expires_at"])>dt.datetime.now(dt.timezone.utc),"artifact identity/expiry mismatch")
+    # A previous control-only merge never obtained readiness. Keep its
+    # exact identity and failed required-main validation distinct from app.
+    previous=get("/pulls/24")
+    need(previous["merged"] is True and previous["merge_commit_sha"]==P["previous_control"] and previous["head"]["sha"]==P["previous_control_head"] and previous["user"]["id"]==5260595 and previous["base"]["repo"]["id"]==1520474093 and previous["head"]["repo"]["id"]==1520474093,"previous control identity differs")
+    previous_commit=get("/git/commits/"+P["previous_control"])
+    need([p["sha"] for p in previous_commit["parents"]]==[P["source"],P["previous_control_head"]] and previous_commit["tree"]["sha"]==get("/git/commits/"+P["previous_control_head"])["tree"]["sha"],"previous control lineage differs")
+    previous_review=get(f"/pulls/24/reviews/{P['previous_control_review']}")
+    need(previous_review["commit_id"]==P["previous_control_head"] and previous_review["body"]=="PDesktop independent verdict: APPROVE\nHead: "+P["previous_control_head"] and previous_review["user"]["id"]==5260595 and previous_review["state"] in ("COMMENTED","APPROVED"),"previous control review differs")
+    previous_validation=get(f"/actions/runs/{P['previous_control_validation']}")
+    need(previous_validation["head_sha"]==P["previous_control"] and previous_validation["run_attempt"]==1 and previous_validation["status"]=="completed" and previous_validation["conclusion"]=="failure" and previous_validation["event"]=="push" and previous_validation["path"]==".github/workflows/test-store-validation.yml","previous control readiness status differs")
+    print("Exact previous control failed readiness; immutable application lineage preserved.")
     print("Exact prior accepted run, one failed environment deployment, three unexpired artifacts and eight HTTPS404 verified.")
     return admitted
 def download(ident,root,expected_name,pin=None):
@@ -121,20 +132,20 @@ def control_request():
     need(sha==os.environ.get("GITHUB_SHA")==os.environ.get("GITHUB_WORKFLOW_SHA") and os.environ.get("GITHUB_WORKFLOW_REF")=="Izbhle/pdesktop/.github/workflows/test-store-recovery.yml@refs/heads/main","wrong current control")
     ident=int(os.environ["REQUEST_COMMENT_ID"]); run_id=int(os.environ["GITHUB_RUN_ID"])
     need(positive(ident) and positive(run_id),"invalid recovery request/run ID")
-    c=get(f"/issues/comments/{ident}"); issue=get("/issues/24")
-    need(issue["id"]==P["control_issue_id"] and issue["number"]==24 and issue["state"]=="closed" and actor(T,issue["user"]) and issue["pull_request"]["merged_at"] and c["id"]==ident and c["issue_url"]==issue["url"] and actor(T,c["user"]) and c["author_association"]=="OWNER" and c["created_at"]==c["updated_at"] and issue["url"]==API+"/issues/24" and issue["pull_request"]["url"]==API+"/pulls/24" and time(issue["pull_request"]["merged_at"])<=time(c["created_at"]),"wrong recovery comment")
+    c=get(f"/issues/comments/{ident}"); issue=get("/issues/25")
+    need(issue["id"]==P["control_issue_id"] and issue["number"]==25 and issue["state"]=="closed" and actor(T,issue["user"]) and issue["pull_request"]["merged_at"] and c["id"]==ident and c["issue_url"]==issue["url"] and actor(T,c["user"]) and c["author_association"]=="OWNER" and c["created_at"]==c["updated_at"] and issue["url"]==API+"/issues/25" and issue["pull_request"]["url"]==API+"/pulls/25" and time(issue["pull_request"]["merged_at"])<=time(c["created_at"]),"wrong recovery comment")
     event=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     need(event["action"]=="created" and actor(T,event["sender"]) and event["issue"]["id"]==P["control_issue_id"] and event["repository"]["id"]==1520474093 and all(event["comment"][k]==c[k] for k in ("id","body","issue_url","created_at","updated_at")),"event/server mismatch")
     pattern=r"PDesktop test deployment recovery request v1\nControl: ("+SHA+r")\nHead: ("+SHA+r")\nReview: ("+NUM+r")\nOrdinary: ("+NUM+r")\nSecurity: ("+NUM+r")\nSigned-proof: ("+NUM+r")\nRelease-validation: ("+NUM+r")\nPR-Ordinary: ("+NUM+r")\nPR-Security: ("+NUM+r")\nPR-Signed-proof: ("+NUM+r")\nPR-Release-validation: ("+NUM+r")\nTag: v0\.1\.1\nSource: "+P["source"]+r"\nTag-object: "+P["tag_object"]+r"\nPublication-run: 53227803096\nPublication-request: 8295465583\nFailed-deployment: 9015524792\nPages-artifact: 18436497790\nSigned-artifact: 18435589435\nAdmission-artifact: 18435743887"
     match=re.fullmatch(pattern,c["body"]);need(match,"wrong recovery grammar")
     values=match.groups();need(values[0]==sha,"control moved")
-    pr=get("/pulls/24");review=get("/pulls/24/reviews/"+values[2])
-    evidence={"source":sha,"head":values[1],"review":int(values[2]),"pr":24,"tag":"v0.1.1","requested_at":c["created_at"]}
+    pr=get("/pulls/25");review=get("/pulls/25/reviews/"+values[2])
+    evidence={"source":sha,"head":values[1],"review":int(values[2]),"pr":25,"tag":"v0.1.1","requested_at":c["created_at"]}
     for key,value in zip((*WORKFLOWS,*PR_WORKFLOWS),values[3:]): evidence[key]=int(value)
     runs={k:get(f"/actions/runs/{evidence[k]}") for k in (*WORKFLOWS,*PR_WORKFLOWS)}
     tree=lambda x:get("/git/commits/"+x)["tree"]["sha"]
     source(evidence,sha,pr,review,"identical",runs,"0.1.1",tree(values[1]),tree(sha))
-    need([p["sha"] for p in get("/git/commits/"+sha)["parents"]]==[P["source"],values[1]],"wrong recovery parent")
+    need([p["sha"] for p in get("/git/commits/"+sha)["parents"]]==[P["previous_control"],values[1]],"wrong recovery parent")
     for key,head in (("validation",sha),("pr_validation",values[1])):
         jobs=get(f"/actions/runs/{evidence[key]}/jobs?per_page=100")
         need(jobs["total_count"]<=100,"unbounded validation job inventory")
@@ -163,13 +174,13 @@ def main():
     elif mode=="ci":
         head=os.environ["GITHUB_SHA"]
         if os.environ.get("GITHUB_EVENT_NAME")=="push":
-            pr=get("/pulls/24")
+            pr=get("/pulls/25")
             if pr.get("merge_commit_sha")!=head:
                 print("Recovery readiness not applicable to unrelated main")
                 return
         else:
             e=json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-            need(e["pull_request"]["number"]==24 and e["pull_request"]["user"]["id"]==5260595 and e["pull_request"]["head"]["repo"]["id"]==1520474093,"wrong recovery CI context")
+            need(e["pull_request"]["number"]==25 and e["pull_request"]["user"]["id"]==5260595 and e["pull_request"]["head"]["repo"]["id"]==1520474093,"wrong recovery CI context")
     else: raise Denied("invalid recovery mode")
     admitted=prior_state()
     if mode=="revalidate":
