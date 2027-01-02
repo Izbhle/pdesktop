@@ -257,7 +257,7 @@ public:
         return QStringLiteral("notification/%1").arg(QString::fromLatin1(pdesktop::definition(service).label));
     }
     bool savedConsent(Service service) const {
-        return pdesktop::allowsNotifications(service)
+        return pdesktop::allowsNotifications(service) && consentSettings_.status()==QSettings::NoError && consentSettings_.isWritable()
             && consentSettings_.value(consentKey(service)).toString()==pdesktop::home(service,fixture_).toString();
     }
     void applyConsent(Service service,bool enabled) {
@@ -289,8 +289,17 @@ public:
         else consentSettings_.remove(consentKey(service));
         consentSettings_.sync();
         if(consentSettings_.status()!=QSettings::NoError) {
-            std::fputs("Could not save notification preference; permission not enabled.\n",stderr);
-            applyConsent(service,false);
+            // Fail closed now. If the dedicated preference cannot be
+            // saved, remove it rather than silently retain an old grant.
+            consentSettings_.clear();
+            consentSettings_.sync();
+            const auto file=consentSettings_.fileName();
+            const bool removed=!QFile::exists(file)||QFile::remove(file);
+            for(auto target:{Service::Mail,Service::Calendar}) applyConsent(target,false);
+            std::fputs("Could not save notification preference; active grants disabled.\n",stderr);
+            QMessageBox::warning(w,QStringLiteral("Notification preference not saved"),
+                removed?QStringLiteral("Notification preferences could not be saved. Both services are disabled; the dedicated saved preferences were cleared.")
+                        :QStringLiteral("Notification preferences could not be saved. Both services are disabled for this session, but the previous saved preference could not be removed. Do not assume revocation will persist after restarting PDesktop."));
             return;
         }
         applyConsent(service,enabled);
