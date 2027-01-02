@@ -51,7 +51,12 @@ def prior_state(exclude=None):
     need(previous_review["commit_id"]==P["previous_control_head"] and previous_review["body"]=="PDesktop independent verdict: APPROVE\nHead: "+P["previous_control_head"] and previous_review["user"]["id"]==5260595 and previous_review["state"] in ("COMMENTED","APPROVED"),"previous control review differs")
     previous_validation=get(f"/actions/runs/{P['previous_control_validation']}")
     need(previous_validation["head_sha"]==P["previous_control"] and previous_validation["run_attempt"]==1 and previous_validation["status"]=="completed" and previous_validation["conclusion"]=="failure" and previous_validation["event"]=="push" and previous_validation["path"]==".github/workflows/test-store-validation.yml","previous control readiness status differs")
-    print("Exact previous control failed readiness; immutable application lineage preserved.")
+    previous_jobs=get(f"/actions/runs/{P['previous_control_validation']}/jobs?per_page=100")
+    expected_previous={"validate-source":(164861451789,"success"),"verify-deployment-recovery":(164861451967,"success"),"verify-initial-absence":(164861452021,"failure")}
+    need(previous_jobs["total_count"]==3 and len(previous_jobs["jobs"])==3 and {j["name"] for j in previous_jobs["jobs"]}==set(expected_previous),"previous validation job inventory differs")
+    for j in previous_jobs["jobs"]:
+        need((j["id"],j["conclusion"])==expected_previous[j["name"]] and j["head_sha"]==P["previous_control"] and j["run_id"]==P["previous_control_validation"] and j["run_attempt"]==1 and j["status"]=="completed","previous readiness stage differs")
+    print("Exact previous control failed readiness stage; immutable application lineage preserved.")
     print("Exact prior accepted run, one failed environment deployment, three unexpired artifacts and eight HTTPS404 verified.")
     return admitted
 def download(ident,root,expected_name,pin=None):
