@@ -68,76 +68,46 @@ flatpak --version
 flatpak-builder --version
 ostree --version
 gpg --version | head -n 1
-export XDG_DATA_HOME="$tmp/build-data"
-mkdir "$XDG_DATA_HOME"
-flatpak remote-add --user flathub https://flathub.org/repo/flathub.flatpakrepo
-declare -A upstream
-for r in "$runtime" "$sdk"; do
-  info="$(flatpak remote-info --user flathub "$r")"; printf '%s\n' "$info"
-  test "$(awk '/^[[:space:]]*Ref:/ {print $2}' <<<"$info")" = "$r"
-  upstream["$r"]="$(awk '/^[[:space:]]*Commit:/ {print $2}' <<<"$info")"
-  [[ "${upstream[$r]}" =~ ^[0-9a-f]{64}$ ]]
-  if grep -qiE 'End-of-life:|End of life:|EOL:' <<<"$info"; then exit 1; fi
-done
-# Source-only build, no local app install, no second compilation per commit.
-flatpak-builder --user --install-deps-from=flathub --force-clean --state-dir="$tmp/builder-state" --default-branch=test "$tmp/build" "$app.json"
-for r in "$runtime" "$sdk"; do
-  test "$(flatpak info --user --show-origin "$r")" = flathub
-  test "$(flatpak info --user --show-commit "$r")" = "${upstream[$r]}"
-done
-python3 - "$XDG_DATA_HOME/flatpak/repo/config" <<'PY'
-import configparser,sys
-c=configparser.ConfigParser(interpolation=None)
-assert c.read(sys.argv[1])
-assert c['remote "flathub"'].getboolean("gpg-verify")
+# Use the actual publisher's secret-free build/transfer path once.
+bash release/test-store-build-payload.sh "$tmp/source-build" "$tmp/unsigned.tar.gz"
+digest="$(cat "$tmp/source-build/transfer-digest")"
+python3 release/test_store_artifact.py extract "$tmp/unsigned.tar.gz" "$tmp/unsigned-extracted" "$digest" >/dev/null
+commit="$(python3 release/test_store_artifact.py validate-transfer "$tmp/unsigned-extracted")"
+test "$commit" = "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$tmp/unsigned-extracted/build.json")"
+python3 - "$tmp/source-build/regular" "$tmp/unsigned-extracted" <<'PY'
+import sys
+sys.path.insert(0,"release")
+from test_store_artifact import inventory
+assert inventory(sys.argv[1])==inventory(sys.argv[2])
 PY
-desktop-file-validate "$tmp/build/files/share/applications/$app.desktop"
-appstreamcli validate --no-net "$tmp/build/files/share/metainfo/$app.metainfo.xml"
-test -s "$tmp/build/files/share/icons/hicolor/128x128/apps/$app.png"
-cmp LICENSE "$tmp/build/files/share/doc/pdesktop/LICENSE"
-cmp NOTICE.md "$tmp/build/files/share/doc/pdesktop/NOTICE.md"
-# Finalized primary app payload only: no runtime or debug ref is published.
+echo "Actual publisher unsigned archive round trip verified: $commit"
+python3 release/test_store_artifact.py restore-local-repo-dirs "$tmp/unsigned-extracted/repo"
+ostree --repo="$tmp/unsigned-extracted/repo" fsck
+ostree --repo="$tmp/unsigned-extracted/repo" prune --refs-only --no-prune >"$tmp/shape-prune.log"
+cat "$tmp/shape-prune.log"
+grep -E 'No unreachable objects|Unreachable objects: 0' "$tmp/shape-prune.log"
+declare -A upstream
+upstream["$runtime"]="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platform"])' "$tmp/unsigned-extracted/build.json")"
+upstream["$sdk"]="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["sdk"])' "$tmp/unsigned-extracted/build.json")"
 web="$tmp/web"
 mkdir "$web"
 prior="$tmp/prior"
 candidate="$tmp/candidate"
-# Exercise the exact future first-store transfer allowlist against REAL
-# archive-z2 output of the same finalized payload, with no second build,
-# durable key or publication. This is only disposable local proof.
-flatpak build-export --exclude='/lib/debug/*' "$tmp/unsigned-shape" "$tmp/build" test
-flatpak build-update-repo "$tmp/unsigned-shape"
-cp -a --no-preserve=links "$tmp/unsigned-shape" "$tmp/unsigned-shape-regular"
-python3 release/test_store_artifact.py normalize-local-repo "$tmp/unsigned-shape-regular"
-python3 - "$tmp/unsigned-shape-regular" <<'PY'
-import sys
-sys.path.insert(0,"release")
-from test_store_artifact import validate_repo,archive,extract,inventory
-from pathlib import Path
-root=Path(sys.argv[1])
-commit=validate_repo(root,False)
-print("Actual unsigned first-store transfer structure verified:",commit)
-archive_path=root.parent/"unsigned-shape.tar.gz"
-destination=root.parent/"unsigned-shape-extracted"
-assert extract(archive_path,destination,archive(root,archive_path))==inventory(root)
-assert validate_repo(destination,False)==commit
-print("Actual unsigned archive round trip verified:",commit)
-PY
-python3 release/test_store_artifact.py restore-local-repo-dirs "$tmp/unsigned-shape-extracted"
-ostree --repo="$tmp/unsigned-shape-extracted" fsck
-ostree --repo="$tmp/unsigned-shape-regular" fsck
-ostree --repo="$tmp/unsigned-shape-regular" prune --refs-only --no-prune >"$tmp/shape-prune.log"
-cat "$tmp/shape-prune.log"
-grep -E 'No unreachable objects|Unreachable objects: 0' "$tmp/shape-prune.log"
-rm -rf "$tmp/unsigned-shape" "$tmp/unsigned-shape-regular"
-flatpak build-export --subject="PDesktop ephemeral proof source $source_sha" --exclude='/lib/debug/*' --gpg-sign="$fpr" --gpg-homedir="$gpg_home" "$prior" "$tmp/build" test
+# Detached sign the actual transferred immutable commit with the disposable
+# protected subkey, exactly as the production signer does. No rebuild.
+mv "$tmp/unsigned-extracted/repo" "$prior"
+flatpak build-sign --gpg-sign="$fpr" --gpg-homedir="$gpg_home" "$prior" "$app" test
 flatpak build-update-repo --gpg-sign="$fpr" --gpg-homedir="$gpg_home" "$prior"
+test "$(ostree --repo="$prior" rev-parse "$ref")" = "$commit"
+echo "Actual publisher unsigned commit signed without modification: $commit"
 old="$(ostree --repo="$prior" rev-parse "$ref")"
 test "$(ostree --repo="$prior" config get core.mode)" = archive-z2
 ! ostree --repo="$prior" refs | grep -q "^runtime/"
 test -s "$prior/summary" && test -s "$prior/summary.sig"
 ostree --repo="$prior" checkout --user-mode "$old" "$tmp/old-tree"
 python3 scripts/signed-local-evidence.py payload "$tmp/old-tree" >"$tmp/payload.json"
-cmp "$tmp/build/files/bin/pdesktop" "$tmp/old-tree/files/bin/pdesktop"
+cmp "$tmp/source-build/build/files/bin/pdesktop" "$tmp/old-tree/files/bin/pdesktop"
+cmp "$tmp/unsigned-extracted/payload.json" "$tmp/payload.json"
 cat "$tmp/payload.json"
 printf 'Prior signed app commit: %s\n' "$old"
 printf 'Prior no-delta bytes: '; python3 scripts/signed-local-evidence.py size "$prior"
@@ -170,7 +140,7 @@ ostree --repo="$candidate" summary --view
 sha256sum "$prior/summary" "$prior/summary.sig" "$candidate/summary" "$candidate/summary.sig" "$tmp/payload.json"
 test "$(ostree --repo="$candidate" rev-parse "$ref")" = "$new"
 # Free the build SDK/cache before actual independent clients.
-rm -rf "$tmp/build" "$tmp/builder-state" "$tmp/build-data"
+rm -rf "$tmp/source-build" "$tmp/unsigned-extracted"
 cp -a "$prior" "$web/repo"
 python3 scripts/signed-local-evidence.py serve "$web" "$tmp/port" >"$tmp/http.log" 2>&1 &
 server_pid=$!
