@@ -21,6 +21,7 @@ jobs:
           for f in release/test-store-*.sh; do bash -n "$f"; done
           python3 -m unittest discover -s release -p 'test_gate.py' -v
           python3 -m unittest discover -s release -p 'test_recovery.py' -v
+          python3 -m unittest discover -s release -p 'test_update.py' -v
   verify-initial-absence:
     if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 23 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093 && github.event.pull_request.base.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
@@ -75,3 +76,26 @@ jobs:
           CURRENT_ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
           RECOVERY_MODE: post-upload
         run: python3 release/test_store_recovery.py
+  verify-update-baseline:
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 36 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      deployments: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 release/test_store_update_context.py
+      - name: Verify actual live signed baseline and deployment history
+        if: steps.context.outputs.applicable == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 release/test_store_update_baseline.py --history "$RUNNER_TEMP/live-baseline"

@@ -25,3 +25,30 @@ jobs:
         env:
           EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
         run: dbus-run-session -- bash scripts/verify-signed-local.sh
+  signed-forward:
+    if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 36 && github.event.pull_request.user.id == 5260595 && github.event.pull_request.head.repo.id == 1520474093) || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout exact source revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 release/test_store_update_context.py
+      - name: Install same local build and proof tools
+        if: steps.context.outputs.applicable == 'true'
+        run: |
+          bash scripts/install-test-store-build-tools.sh
+          sudo apt-get install -y --no-install-recommends weston python3-dbus python3-gi gnupg
+      - name: Actual live baseline and disposable distinct-payload forward proof (never deploy)
+        if: steps.context.outputs.applicable == 'true'
+        env:
+          EXPECTED_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: dbus-run-session -- bash scripts/verify-signed-forward.sh
